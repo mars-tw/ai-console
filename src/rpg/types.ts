@@ -45,6 +45,8 @@ export const AFFIX_PCT: AffixKey[] = ['crit', 'haste', 'leech']
 export interface Affix { key: AffixKey; value: number }
 
 export interface Item {
+  /** Protected from individual sales, auto cleanup and bulk sales. */
+  locked?: boolean
   id: string
   name: string
   slot: Slot
@@ -96,6 +98,8 @@ export interface Pet {
 }
 
 export interface Hero {
+  trails?: import('./expedition').TrailJournal
+  play?: { auto: boolean; speed: 1 | 2; autoGuard: boolean; paused?: boolean }
   name: string
   /** 男 / 女，影響戰鬥畫面用哪組圖 */
   look: HeroLook
@@ -334,6 +338,10 @@ export interface Combatant {
    * 這是玩家唯一需要「反應」的時刻 —— 落下前按格擋可以擋掉大半傷害。
    */
   charge?: number
+  /** Timed modifiers never change base stats permanently. */
+  effects?: Partial<Record<'berserk' | 'ward' | 'aim', number>>
+  chargeTarget?: string
+  champion?: boolean
 }
 
 /**

@@ -10,6 +10,7 @@ describe('unified ChatGPT workbench route', () => {
     expect(initialWorkbenchView('?view=devspace')).toBe('devspace')
     expect(initialWorkbenchView('?view=opencode')).toBe('opencode')
     expect(initialWorkbenchView('?view=mindmap')).toBe('mindmap')
+    expect(initialWorkbenchView('?view=rpg')).toBe('rpg')
     expect(initialWorkbenchView('?view=unknown')).toBe('list')
     expect(isConversationWorkbench('devspace')).toBe(true)
     expect(isConversationWorkbench('opencode')).toBe(true)

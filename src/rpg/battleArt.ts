@@ -16,12 +16,17 @@ export const BG_H = 270
 
 const images = new Map<string, HTMLImageElement>()
 const failed = new Set<string>()
+const loading = new Map<string, Promise<void>>()
 
 function load(key: string, url: string) {
-  if (images.has(key) || failed.has(key)) return
+  if (images.has(key) || failed.has(key) || loading.has(key)) return
   const img = new Image()
-  img.onload = () => images.set(key, img)
-  img.onerror = () => failed.add(key)
+  const finished = new Promise<void>(resolve => {
+    img.onload = () => { images.set(key, img); resolve() }
+    img.onerror = () => { failed.add(key); resolve() }
+  })
+  loading.set(key, finished)
+  void finished.then(() => loading.delete(key))
   img.src = url
 }
 
@@ -54,6 +59,7 @@ export function loadBattleArt(monsterIds: string[], bgId: string, allyKeys: stri
     if (k.startsWith('ally-')) load(`rec:${k}`, `/office/rpg/recruits/${k}.png`)
     else load(`ally:${k}`, `/office/sprites/${k}.png`)
   }
+  return Promise.all(loading.values())
 }
 
 /**

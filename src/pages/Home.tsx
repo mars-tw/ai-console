@@ -1,8 +1,7 @@
 /* eslint-disable react-refresh/only-export-components -- 新手路由與搜尋規則需有聚焦單元測試 */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { ConversationDetail, ConversationSummary, IndexData } from '@/types/data'
-import Adventure from '@/components/Adventure'
 import AskAI from '@/components/AskAI'
 import AISetup, { SetupWelcome } from '@/components/AISetup'
 import type { AIConnection } from '@/components/AISetup'
@@ -25,6 +24,13 @@ import { createDevSpaceDraft, prepareDevSpaceConversationDraft } from '@/lib/dev
 import type { DevSpaceConversationPreparation, DevSpaceDraft } from '@/lib/devspace'
 import { initialWorkbenchView, isConversationWorkbench } from '@/lib/workbenchView'
 import type { WorkbenchView } from '@/lib/workbenchView'
+
+const Adventure = lazy(() => import('@/components/Adventure'))
+
+// Keep the game entry visible when opening a deep link in a narrow window.
+function revealGameTab(button: HTMLButtonElement | null) {
+  button?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
 
 /** python 存的是秒，JS 要毫秒。純函式，跟元件狀態無關，所以放在模組層級 */
 const normalize = (d: IndexData): IndexData => {
@@ -1466,7 +1472,7 @@ export default function Home({ onViewChange }: { onViewChange?: (view: Workbench
   )
 
   const tabs = (
-    <div className="flex flex-none items-center gap-1 overflow-x-auto border-b border-line px-3 py-1.5">
+    <div className="flex flex-none items-center gap-1 overflow-x-auto whitespace-nowrap border-b border-line px-3 py-1.5">
       {([
         ['setup', t('🔌 接入 AI')],
         ['list', t('📋 對話')], ['ask', t('💬 問 AI')], ['console', t('📚 舊派工紀錄')],
@@ -1478,7 +1484,9 @@ export default function Home({ onViewChange }: { onViewChange?: (view: Workbench
       ] as const).map(([m, label]) => (
         <button
           key={m}
-          className={`flex-none rounded-md px-3 py-1 text-xs ${viewMode === m ? 'bg-ink text-invink' : 'text-mute2 hover:bg-elev'}`}
+          ref={m === 'rpg' && viewMode === m ? revealGameTab : undefined}
+          aria-pressed={viewMode === m}
+          className={`flex-none rounded-md px-2 py-1 text-xs ${viewMode === m ? 'bg-ink text-invink' : 'text-mute2 hover:bg-elev'}`}
           onClick={() => setViewMode(m)}
         >
           {label}
@@ -1513,7 +1521,9 @@ export default function Home({ onViewChange }: { onViewChange?: (view: Workbench
         ) : viewMode === 'office' ? (
           <Office tools={liveTools ?? {}} projects={[]} conversations={[]} onDispatch={openContinueWork} onPrepareConversation={prepareChatGPTConversation} busyId="" />
         ) : viewMode === 'rpg' ? (
-          <Adventure tools={liveTools ?? {}} />
+          <Suspense fallback={<div className="p-5 text-sm text-mute" role="status">{lang === 'en' ? 'Loading adventure…' : '載入冒險中…'}</div>}>
+            <Adventure tools={liveTools ?? {}} />
+          </Suspense>
         ) : viewMode === 'skills' ? (
           <SkillCenter onOpenSetup={() => { setSetupOrigin(null); setViewMode('setup') }} />
         ) : (
@@ -1946,7 +1956,9 @@ export default function Home({ onViewChange }: { onViewChange?: (view: Workbench
               busyId=""
             />
           ) : viewMode === 'rpg' ? (
-            <Adventure tools={liveTools ?? index.tools} />
+            <Suspense fallback={<div className="p-5 text-sm text-mute" role="status">{lang === 'en' ? 'Loading adventure…' : '載入冒險中…'}</div>}>
+              <Adventure tools={liveTools ?? index.tools} />
+            </Suspense>
           ) : viewMode === 'skills' ? (
             <SkillCenter onOpenSetup={() => { setSetupOrigin(null); setViewMode('setup') }} />
           ) : syncOpen ? (

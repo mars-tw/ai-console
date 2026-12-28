@@ -4,7 +4,7 @@
 // 畫面震動、死亡溶解），用 canvas 一次畫完最單純，而且跟辦公室共用同一套精靈。
 //
 // 注意 rAF 在分頁沒有顯示時會被瀏覽器暫停，所以戰鬥的「推進」仍然由
-// Adventure 的 setInterval 負責，這裡只負責把當下狀態畫出來。
+// Adventure 的計時器 負責，這裡只負責把當下狀態畫出來。
 
 import { useEffect, useRef } from 'react'
 import {
@@ -13,7 +13,7 @@ import {
 } from '@/rpg/battleArt'
 import {
   FX_LIFE, attackCurve, attackPose, deathTransform, drawCritFlash, drawHealMotes,
-  drawSlash, drawSparks, idleBob, shake,
+  drawCamp, drawMarker, drawSlash, drawSparks, idleBob, shake,
 } from '@/rpg/battleFx'
 import { t } from '@/i18n'
 import type { Battle } from '@/rpg/engine'
@@ -41,7 +41,7 @@ function seatAt(index: number, count: number, side: 'left' | 'right') {
 }
 
 
-export default function BattleScene({ battle, tick }: { battle: Battle; tick: number }) {
+export default function BattleScene({ battle, tick, paused = false }: { battle: Battle; tick: number; paused?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null)
   // 特效以「牆鐘時間」播放，跟戰鬥回合脫鉤，動畫才會順
   const startedAt = useRef(new Map<string, number>())
@@ -54,19 +54,16 @@ export default function BattleScene({ battle, tick }: { battle: Battle; tick: nu
   const seen = useRef(new Map<string, { c: Combatant; seat: number; side: 'left' | 'right' }>())
 
   useEffect(() => {
-    loadBattleArt(
-      battle.foes.map((f) => f.art),
-      `bg-${battle.placeId}`,
-      battle.allies.map((a) => a.art),
-      battle.pet?.art,
-    )
-  }, [battle.placeId, battle.foes, battle.allies, battle.pet])
-
-  useEffect(() => {
     const canvas = ref.current
     if (!canvas) return
-    const ctx = canvas.getContext('2d')!
-    let raf = 0
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    const art = loadBattleArt(battle.foes.map(f => f.art), 'bg-' + battle.placeId,
+      battle.allies.map(a => a.art), battle.pet?.art)
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
+    let raf = 0, timer = 0
+    let onScreen = true, disposed = false
+    const still = () => motion.matches || paused
 
     const now = () => performance.now() / 1000
     const key = (e: FxEvent) => `${e.uid}:${e.kind}:${e.tick}`
@@ -75,10 +72,14 @@ export default function BattleScene({ battle, tick }: { battle: Battle; tick: nu
     for (const e of battle.fx) {
       if (!startedAt.current.has(key(e))) startedAt.current.set(key(e), now())
     }
-    if (startedAt.current.size > 200) startedAt.current.clear()
+    const currentFx = new Set(battle.fx.map(key))
+    for (const id of startedAt.current.keys()) if (!currentFx.has(id)) startedAt.current.delete(id)
+    const activeUntil = battle.fx.reduce((until, event) =>
+      Math.max(until, (startedAt.current.get(key(event)) ?? 0) + (FX_LIFE[event.kind] ?? 1)), 0)
 
     /** 找某人身上還在播的某類特效，回傳進度 0..1 */
     const activeFx = (uid: string, kind: FxEvent['kind']) => {
+      if (still()) return null
       let best: { e: FxEvent; age: number; t: number } | null = null
       for (const e of battle.fx) {
         if (e.uid !== uid || e.kind !== kind) continue
@@ -93,15 +94,15 @@ export default function BattleScene({ battle, tick }: { battle: Battle; tick: nu
     }
 
     const draw = () => {
+      if (disposed || document.hidden || !onScreen || !canvas.clientWidth) return
       const dpr = Math.min(window.devicePixelRatio || 1, 2)
-      const cw = canvas.clientWidth
-      const ch = Math.round(cw * BG_H / BG_W)
-      if (canvas.width !== Math.round(cw * dpr)) {
-        canvas.width = Math.round(cw * dpr)
-        canvas.height = Math.round(ch * dpr)
-        canvas.style.height = `${ch}px`
-      }
-      const scale = canvas.width / BG_W
+      const width = Math.round(canvas.clientWidth * dpr)
+      const height = Math.round(canvas.clientHeight * dpr)
+      if (canvas.width !== width) canvas.width = width
+      if (canvas.height !== height) canvas.height = height
+      const scale = width / BG_W
+      // Crop sky on shorter windows, keeping the ground at the same height.
+      const crop = Math.max(0, (scale * BG_H - height) * .81)
       ctx.imageSmoothingEnabled = false
 
       const ours = [battle.hero, ...(battle.pet ? [battle.pet] : []), ...battle.allies]
@@ -139,7 +140,7 @@ export default function BattleScene({ battle, tick }: { battle: Battle; tick: nu
 
       // 死亡事件從 fx 讀，不是從當前清單找 —— 死掉的怪已經被引擎移除了
       for (const e of battle.fx) {
-        if (e.kind !== 'die' || dying.current.has(e.uid)) continue
+        if (still() || e.kind !== 'die' || dying.current.has(e.uid)) continue
         const t0 = startedAt.current.get(key(e))
         if (t0 === undefined || now() - t0 > (FX_LIFE.die ?? 1)) continue
         const rec = seen.current.get(e.uid)
@@ -147,7 +148,7 @@ export default function BattleScene({ battle, tick }: { battle: Battle; tick: nu
         dying.current.set(e.uid, { c: rec.c, slot: place(rec.c, rec.side), at: t0 })
       }
       for (const [uid, d] of dying.current) {
-        if (now() - d.at > (FX_LIFE.die ?? 1)) {
+        if (still() || now() - d.at > (FX_LIFE.die ?? 1)) {
           dying.current.delete(uid)
           seen.current.delete(uid)     // 動畫播完才放掉座位
         }
@@ -170,7 +171,7 @@ export default function BattleScene({ battle, tick }: { battle: Battle; tick: nu
       }
       sx = Math.max(-9, Math.min(9, sx))
       sy = Math.max(-6, Math.min(6, sy))
-      ctx.setTransform(scale, 0, 0, scale, Math.round(sx * scale), Math.round(sy * scale))
+      ctx.setTransform(scale, 0, 0, scale, Math.round(sx * scale), Math.round(sy * scale - crop))
 
       // 背景（畫大一點，震動時邊緣才不會露出黑邊）
       const bg = bgImage(`bg-${battle.placeId}`)
@@ -181,6 +182,8 @@ export default function BattleScene({ battle, tick }: { battle: Battle; tick: nu
         ctx.fillStyle = g; ctx.fillRect(-12, -8, BG_W + 24, BG_H + 16)
         ctx.fillStyle = '#2a3550'; ctx.fillRect(-12, GROUND_Y, BG_W + 24, BG_H - GROUND_Y + 8)
       }
+
+      if (battle.expedition?.camp) drawCamp(ctx, GROUND_Y, battle.expedition.stage === 2)
 
       // 死者先畫（躺在活人腳下）
       for (const { c, slot } of dying.current.values()) {
@@ -261,7 +264,7 @@ export default function BattleScene({ battle, tick }: { battle: Battle; tick: nu
         // 受擊：往後彈
         if (hurt && hurt.age < 0.18) dx -= facing * 5
         // 待機時的呼吸起伏，讓角色不是雕像
-        const bob = atk || (hurt && hurt.age < 0.3) ? 0 : idleBob(now(), s.c.uid.length * 0.37)
+        const bob = still() || atk || (hurt && hurt.age < 0.3) ? 0 : idleBob(now(), s.c.uid.length * 0.37)
 
         const x = s.x + dx
         const y = s.y + bob
@@ -304,6 +307,10 @@ export default function BattleScene({ battle, tick }: { battle: Battle; tick: nu
         ctx.fillStyle = s.c.elite ? '#fbbf24' : s.c.side === 'foe' ? '#ef4444' : '#22c55e'
         ctx.fillRect(x - bw / 2, barY + 1, Math.max(0, bw * (s.c.hp / s.c.hpMax)), 3)
 
+        if (s.c.charge) drawMarker(ctx, x, barY - 2, 'danger')
+        else if (s.c.uid === battle.focus) drawMarker(ctx, x, barY - 2, 'focus')
+        else if (s.c.side === 'hero' && battle.guarding) drawMarker(ctx, x, barY - 2, 'guard')
+
         // 跳字（暴擊字更大、往上彈更高）
         for (const [kind, color] of [['hurt', '#fca5a5'], ['crit', '#fbbf24'], ['heal', '#86efac']] as const) {
           const e = activeFx(s.c.uid, kind)
@@ -328,16 +335,37 @@ export default function BattleScene({ battle, tick }: { battle: Battle; tick: nu
         ctx.fillStyle = battle.result === 'win' ? 'rgba(20,60,30,0.45)' : 'rgba(60,15,15,0.5)'
         ctx.fillRect(-12, -8, BG_W + 24, BG_H + 16)
       }
-      raf = requestAnimationFrame(draw)
+      // Keep action fluid. Stop drawing when paused, off-screen or at rest.
+      if (still() || (now() >= activeUntil && (battle.over || battle.expedition?.camp))) return
+      timer = window.setTimeout(requestFrame, now() < activeUntil ? 15 : 72)
     }
-    raf = requestAnimationFrame(draw)
-    // 同 PixelOffice：分頁沒顯示時 rAF 會停，開發時靠這個手動畫一張來檢查。
-    // production build 會整段被摺掉。
-    if (import.meta.env.DEV) {
-      ;(window as unknown as { __bs?: unknown }).__bs = () => { draw(); return 'drawn' }
+
+    function requestFrame() {
+      window.clearTimeout(timer)
+      cancelAnimationFrame(raf)
+      if (!disposed && !document.hidden && onScreen) raf = requestAnimationFrame(draw)
     }
-    return () => cancelAnimationFrame(raf)
-  }, [battle, tick])
+    const size = new ResizeObserver(requestFrame)
+    size.observe(canvas)
+    const visibility = new IntersectionObserver(([entry]) => {
+      onScreen = entry.isIntersecting
+      requestFrame()
+    })
+    visibility.observe(canvas)
+    motion.addEventListener('change', requestFrame)
+    document.addEventListener('visibilitychange', requestFrame)
+    void art.then(requestFrame)
+    requestFrame()
+    return () => {
+      disposed = true
+      size.disconnect()
+      visibility.disconnect()
+      motion.removeEventListener('change', requestFrame)
+      document.removeEventListener('visibilitychange', requestFrame)
+      window.clearTimeout(timer)
+      cancelAnimationFrame(raf)
+    }
+  }, [battle, tick, paused])
 
   return (
     <canvas

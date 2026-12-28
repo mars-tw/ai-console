@@ -26,7 +26,7 @@ export const SECRETS: Secret[] = [
     id: 'avenger',
     name: '復仇者',
     desc: '常駐：每回合回復自身 10% 最大生命。',
-    hint: '倒下十次都還沒放棄的人，會得到一點回報。',
+    hint: '連續倒下十次仍不放棄，會得到一點回報。',
     test: (h) => tally(h).deathStreak >= 10,
   },
   {
@@ -54,7 +54,7 @@ export const SECRETS: Secret[] = [
     id: 'collector',
     name: '蒐藏家',
     desc: '常駐：金幣獲得 +15%。',
-    hint: '湊齊六個人形夥伴（總共有八個，任選六個就行）。',
+    hint: '招募六位不同的人形夥伴。',
     test: (h) => (h.roster ?? []).filter((r) => !['kimi', 'claude', 'codex', 'grok', 'qwen', 'cursor', 'gemini'].includes(r.kind)).length >= 6,
   },
   {

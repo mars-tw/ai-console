@@ -79,7 +79,7 @@ const SECRET_KINDS: AllyKind[] = [
     rarity: 'mythic', color: '#f472b6', art: 'ally-mage',
     desc: '她記得每一場你打過的仗，包括你以為沒人看見的那些。',
     secret: {
-      hint: '打滿五百場戰鬥之後，會有人替你把紀錄整理好。',
+      hint: '擊敗五百隻敵人後，會有人替你整理戰績。',
       test: (h) => (h.kills ?? 0) >= 500,
     },
   },
@@ -88,7 +88,7 @@ const SECRET_KINDS: AllyKind[] = [
     rarity: 'mythic', color: '#c084fc', art: 'ally-rogue',
     desc: '倒下太多次的人，最後連死亡都懶得再理他。',
     secret: {
-      hint: '倒下二十次還沒有關掉遊戲的人，會遇見他。',
+      hint: '累計倒下二十次，就會遇見他。',
       test: (h) => (h.deaths ?? 0) >= 20,
     },
   },

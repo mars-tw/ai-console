@@ -15,18 +15,20 @@
 //
 // 這個模組刻意不碰 React：它讀寫存檔、跑戰鬥邏輯、通知訂閱者。
 // 畫面要不要在場，它不在乎。
-import { collect, stepBattle, stepTurn } from './engine'
+import { collect, needsCollection, stepBattle, stepTurn } from './engine'
 import type { Battle } from './engine'
 import {
   loadArena, loadBattle, loadHero, loadRestartIntent,
-  saveArena, saveBattle, saveHero, saveRestartIntent,
+  saveArena, saveBattle, saveTurn, saveStatus, saveRestartIntent,
 } from './save'
+import { t } from '@/i18n'
+import { keepWhilePlaying } from './ownership'
 import type { Hero } from './types'
 
 /** 自動模式一拍推進一整個回合；手動模式的結算間隔在元件那側控制 */
-const TICK_MS = 900
+export const TICK_MS = 1200
 
-/** 畫面內外共用同一個 3 秒截止點；離場心跳每 900ms 檢查一次。 */
+/** 畫面內外共用同一個 3 秒截止點；離場心跳依 TICK_MS 檢查。 */
 const RESTART_DELAY_MS = 3_000
 const RESTART_BEATS = Math.ceil(RESTART_DELAY_MS / TICK_MS)
 
@@ -75,6 +77,7 @@ function beatsUntil(dueAt: number): number {
  * 同一個結算；沿用第一筆意圖才能避免切分頁把倒數延長，亦避免開兩場。
  */
 export function armRestart(b: Battle): void {
+  if (b.expedition) { cancelRestart(); return }
   saveArena({ kind: b.kind, placeId: b.placeId })
   if (!autoOn) return
   const existing = loadRestartIntent()
@@ -98,7 +101,7 @@ export function restartRemainingSeconds(): number | null {
  * 即使同時抵達截止點，也只有第一個呼叫能成功。
  */
 export function restartPending(): Battle | null {
-  if (!autoOn || !loadRestartIntent()) return null
+  if (!autoOn || !loadRestartIntent() || loadBattle()) return null
   const a = loadArena()
   if (!a || !restartFn) return null
   const nb = restartFn(loadHero())
@@ -106,7 +109,7 @@ export function restartPending(): Battle | null {
   saveRestartIntent(null)
   waitBeats = 0
   saveBattle(nb)
-  pending.push('⚔️ 自動開了下一場')
+  if (!mounted) remember(t('⚔️ 自動開了下一場'))
   notify()
   return nb
 }
@@ -135,47 +138,69 @@ function maybeRestart() {
  * 元件在場時不推進的理由：Adventure 有自己的心跳處理手動下令與結算節奏，
  * 兩邊同時推同一場會出現一回合被跑兩次。離場才交給這裡。
  */
+function remember(message: string) {
+  pending.push(message)
+  if (pending.length > 5) pending.shift()
+}
+
 function beat() {
-  timer = window.setTimeout(beat, TICK_MS)
-  if (mounted || !autoOn) return
+  running = false
+  try {
+    advance()
+  } finally {
+    keepWhilePlaying(running)
+  }
+}
+
+function advance() {
+  if (mounted || !autoOn || saveStatus() !== 'ready') return
 
   const b = loadBattle()
   // 沒有仗在打 —— 可能是剛打完（saveBattle 在 over 時是刪檔），
   // 也可能本來就沒開。有排定的下一場就繼續倒數，沒有就真的閒著。
-  if (!b) { maybeRestart(); return }
-  if (b.over) { armRestart(b); return }
+  if (!b) {
+    maybeRestart()
+    if (loadBattle() || loadRestartIntent()) startSession()
+    return
+  }
+  if (b.over || b.expedition?.camp) return
   const h: Hero = loadHero()
-
+  if (h.play?.paused || h.play?.auto === false || saveStatus() !== 'ready') return
+  const hp = h.potions.hp, mp = h.potions.mp
   stepBattle(b, h)
-
-  if (b.xp || b.gold || b.loot.length) {
+  const payout = needsCollection(b)
+  if (payout) {
     const gained = collect(h, b)
     // 順序＝優先級，理由同 Adventure.tsx：彩蛋一輩子一次，
     // 背包清理是不可逆的動作，升級則會一直發生。
-    if (gained.secretAllies.length) pending.push(`✦ 有人加入了：${gained.secretAllies.join('、')}`)
-    else if (gained.secrets.length) pending.push(`🔮 解鎖隱藏技能：${gained.secrets.join('、')}`)
-    else if (gained.trimmed.count) pending.push(`背包滿了，自動賣掉 ${gained.trimmed.count} 件雜物換 ${gained.trimmed.gold} 金`)
-    else if (gained.levels > 0) pending.push(`升到 Lv.${h.level}`)
-    else if (gained.allyUps.length) pending.push(`${gained.allyUps.join('、')} 升級了`)
-    saveHero(h)
+    const names = (arr: string[]) => arr.map(name => t(name)).join(' · ')
+    if (gained.secretAllies.length) remember(t('✦ 有人加入了：{name}', { name: names(gained.secretAllies) }))
+    else if (gained.secrets.length) remember(t('🔮 解鎖隱藏技能：{name}', { name: names(gained.secrets) }))
+    else if (gained.trimmed.count) remember(t('背包滿了，自動賣掉 {n} 件雜物換 {g} 金', { n: gained.trimmed.count, g: gained.trimmed.gold }))
+    else if (gained.levels > 0) remember(t('升到 Lv.{lv}！獲得技能點與屬性點', { lv: h.level }))
+    else if (gained.allyUps.length) remember(t('{who} 升級了', { who: names(gained.allyUps) }))
   }
-  saveBattle(b)
+  const wrote = payout || hp !== h.potions.hp || mp !== h.potions.mp ? saveTurn(h, b) : saveBattle(b)
+  if (!wrote) return
   // 這一拍剛好把它打完了。armRestart 要在 saveBattle 之後 ——
   // saveBattle 會把結束的戰鬥從 localStorage 刪掉，
   // 所以場地要趁 b 還在手上的時候記起來，晚一拍就沒得問了。
   if (b.over) armRestart(b)
+  if (!b.expedition?.camp && !(b.over && b.expedition)) startSession(h.play?.speed)
   notify()
 }
 
 /** 啟動心跳。重複呼叫是安全的（模組只該有一顆計時器） */
-export function startSession(): void {
-  if (running) return
+export function startSession(speed: 1 | 2 = 1): void {
+  if (running || mounted || !autoOn) return
   running = true
-  timer = window.setTimeout(beat, TICK_MS)
+  keepWhilePlaying(true)
+  timer = window.setTimeout(beat, loadRestartIntent() ? TICK_MS : TICK_MS / speed)
 }
 
 export function stopSession(): void {
   running = false
+  keepWhilePlaying(false)
   window.clearTimeout(timer)
 }
 
@@ -188,7 +213,10 @@ export function setMounted(v: boolean): void {
     const intent = loadRestartIntent()
     if (intent) waitBeats = beatsUntil(intent.dueAt)
   }
-  if (!v) startSession()
+  if (v || !autoOn || saveStatus() !== 'ready') return stopSession()
+  const active = loadBattle()
+  if (active && !active.expedition?.camp || !active && loadRestartIntent()) startSession()
+  else stopSession()
 }
 
 export function setAuto(v: boolean): void {
@@ -196,6 +224,8 @@ export function setAuto(v: boolean): void {
   // 手動模式不應在重新載入後又被預設自動模式復活。待開意圖與它綁定的
   // 場地一起清掉；若玩家再切回自動，Adventure 會從仍在畫面上的結算戰鬥重排。
   if (!v) {
+    stopSession()
+    if (saveStatus() !== 'ready') return
     waitBeats = 0
     saveRestartIntent(null)
     saveArena(null)

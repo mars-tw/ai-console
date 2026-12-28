@@ -8,6 +8,7 @@ import {
   PET_DROP_CHANCE, PET_KINDS, PREFIXES,
   RARITY_SPEC, SKILL_BY_ID, SKILLS, WEAPON_NAMES, ZONE_BY_ID,
 } from './data'
+import { GUARDIAN_TRAITS, chooseAtCamp, encounter, newTrail, trailBounty, trailReward, type CampChoice, type TrailRun, type TrailTier } from './expedition'
 import { itemLabel, t } from '@/i18n'
 import {
   checkSecretAllies, ensureRoster, growRecruit, syncSecretAllies,
@@ -17,7 +18,7 @@ import {
   checkSecrets, hasSecret, makeUnique, missingUniques, recordUnique, syncUniques,
 } from './secrets'
 import {
-  ATTRS, LINES, type Affix, type Attr, type Combatant, type Hero, type HeroLook,
+  ATTRS, LINES, PARTY_CAP_DEFAULT, type Affix, type Attr, type Combatant, type Hero, type HeroLook,
   type Item, type Pet, SLOTS, type FxEvent, type Line, type Loadout, type LogEntry, type Monster,
   type Rarity, type Slot, type Stats,
 } from './types'
@@ -53,8 +54,9 @@ export function newHero(name = '你', look: HeroLook = 'hero'): Hero {
     name, look, level: 1, xp: 0, gold: 0,
     bag: [], loadouts: [emptyLoadout('主要'), emptyLoadout('第二套'), emptyLoadout('第三套')],
     active: 0, zone: 'meadow', kills: 0, deaths: 0,
-    potions: { hp: 3, mp: 2 },
-    pets: [],
+    potions: { hp: 3, mp: 2 }, autoPotion: true,
+    play: { auto: true, speed: 1, autoGuard: false, paused: false },
+    pets: [], party: [], partyCap: PARTY_CAP_DEFAULT, uniquesFound: [], secretAllies: [],
     // 一開始就送一張券，讓新玩家第一次打開抽卡分頁就有東西可以按 ——
     // 空的抽卡介面看起來像還沒做完
     tickets: { ally: 1, gear: 1 },
@@ -148,7 +150,7 @@ export function computeStats(h: Hero): Stats {
 
 // ── 掉落 ───────────────────────────────────────────
 export function rollRarity(bonus = 0): Rarity {
-  const r = Math.random() * 100 - bonus * 7
+  const r = Math.random() * 100 + clamp(bonus, 0, 3) * 4
   if (r > 97) return 'legend'
   if (r > 88) return 'rare'
   if (r > 68) return 'fine'
@@ -281,7 +283,7 @@ export function junkOf(h: Hero): { keep: Set<string>; sold: Item[]; gold: number
     h.bag.filter((i) => i.slot === s).sort((a, b) => itemScore(b) - itemScore(a))
       .slice(0, 3).forEach((i) => keep.add(i.id))
   }
-  h.bag.filter((i) => i.unique).forEach((i) => keep.add(i.id))
+  h.bag.filter((i) => i.unique || i.locked).forEach((i) => keep.add(i.id))
   const sold = h.bag.filter((i) => !keep.has(i.id))
   return { keep, sold, gold: sold.reduce((n, i) => n + Math.max(1, Math.round(itemScore(i) / 4)), 0) }
 }
@@ -308,6 +310,10 @@ export function trimBag(h: Hero): { count: number; gold: number } {
 
 // ── 戰鬥 ───────────────────────────────────────────
 export interface Battle {
+  expedition?: TrailRun
+  /** Build at departure. Changing sets mid-run affects the next departure. */
+  build?: { attrs: Stats['attrs']; haste: number; skills: Loadout['skills'] }
+  settled?: boolean
   kind: 'field' | 'dungeon'
   placeId: string
   room: number
@@ -376,8 +382,7 @@ function say(b: Battle, kind: LogEntry['kind'], text: string) {
   if (b.log.length > LOG_MAX) b.log.splice(0, b.log.length - LOG_MAX)
 }
 
-function heroCombatant(h: Hero): Combatant {
-  const st = computeStats(h)
+function heroCombatant(h: Hero, st: Stats): Combatant {
   const lo = activeLoadout(h)
   const skills = Object.entries(lo.skills)
     .filter(([id, lv]) => lv > 0 && skillUnlocked(lo, id))
@@ -392,6 +397,7 @@ function heroCombatant(h: Hero): Combatant {
 
 function foeCombatant(m: Monster, n: number): Combatant {
   return {
+    champion: !!m.boss,
     uid: `foe${n}`, side: 'foe', art: m.id, name: m.name,
     hp: m.hp, hpMax: m.hp, mp: 0, mpMax: 0,
     atk: m.atk, def: m.def, crit: m.boss ? 0.15 : 0.05, leech: 0,
@@ -539,11 +545,13 @@ export function equippedWeaponLine(h: Hero): Line | null {
   return h.bag.find((it) => it.id === id)?.line ?? null
 }
 
-export function startBattle(h: Hero, kind: 'field' | 'dungeon', placeId: string, allies: Combatant[]): Battle {
+export function startBattle(h: Hero, kind: 'field' | 'dungeon', placeId: string, allies: Combatant[], expedition?: TrailRun): Battle {
+  const stats = computeStats(h)
   const b: Battle = {
     kind, placeId, room: 1,
+    build: { attrs: stats.attrs, haste: stats.haste, skills: { ...activeLoadout(h).skills } },
     rooms: kind === 'dungeon' ? (DUNGEON_BY_ID[placeId]?.rooms ?? 3) : 0,
-    hero: heroCombatant(h), pet: activePet(h), allies, foes: [], log: [], fx: [], tick: 0,
+    hero: heroCombatant(h, stats), pet: activePet(h), allies, foes: [], log: [], fx: [], tick: 0,
     heroWeapon: equippedWeaponLine(h),
     heroLook: h.look ?? 'hero',
     queue: [], phase: 'input',
@@ -557,8 +565,32 @@ export function startBattle(h: Hero, kind: 'field' | 'dungeon', placeId: string,
     : t('踏入 {place}（第 1 / {rooms} 間）', { place: placeName, rooms: b.rooms }))
   const ids = kind === 'field' ? (ZONE_BY_ID[placeId]?.monsters ?? ['slime'])
     : (DUNGEON_BY_ID[placeId]?.trash ?? ['goblin'])
-  spawnWave(b, ids, waveSize(h.level, kind), h.level)
+  if (expedition) {
+    b.expedition = expedition
+    b.rooms = 3
+    b.foes = encounter(placeId, expedition).map((foe, i) => foeCombatant(foe, 100 + i))
+  } else spawnWave(b, ids, waveSize(h.level, kind), h.level)
   return b
+}
+
+export function startExpedition(h: Hero, zone: string, allies: Combatant[], tier: TrailTier = 'normal') {
+  return startBattle(h, 'field', zone, allies, newTrail(h, zone, tier))
+}
+
+export function leaveCamp(b: Battle, choice: CampChoice): boolean {
+  if (!b.expedition || !chooseAtCamp(b, choice)) return false
+  const stage = b.expedition.stage
+  b.foes = encounter(b.placeId, b.expedition).map((foe, i) => foeCombatant(foe, stage * 100 + i))
+  b.fx = []
+  say(b, 'info', t(stage === 2 ? '進入隘口，第 2 場戰鬥' : '挑戰守關者，最後一場戰鬥'))
+  return true
+}
+
+export const isGuardian = (unit: Combatant) => !!unit.champion || !!MONSTER_BY_ID[unit.art]?.boss
+
+export function manaCost(id: string, h: Hero | null) {
+  const cost = SKILL_BY_ID[id]?.mpCost ?? Infinity
+  return h && hasSecret(h, 'ascetic') ? Math.round(cost * 0.8) : cost
 }
 
 /**
@@ -571,27 +603,32 @@ const mitigation = (def: number) => DEF_K / (DEF_K + Math.max(0, def))
 
 function damage(src: Combatant, dst: Combatant, power: number, scaleBonus = 0,
                 slayer = false): { dmg: number; crit: boolean } {
-  const crit = Math.random() < src.crit
+  const crit = Math.random() < Math.min(1, src.crit + (src.effects?.aim ? 0.35 : 0))
   // 彩蛋技能「巨人殺手」：打倒三隻超級菁英之後才拿得到，正好用在下一隻身上
   const bonus = slayer && dst.super ? 1.3 : 1
   const raw = src.atk * power * (1 + scaleBonus) * mitigation(dst.def) * bonus
+    * (src.effects?.berserk ? 1.35 : 1) * (dst.effects?.ward ? 0.7 : 1)
   const dmg = Math.max(1, Math.round(raw * (crit ? 1.8 : 1) * (0.9 + Math.random() * 0.2)))
   return { dmg, crit }
 }
 
 /** 挑一個現在可以用、威力最高的技能 */
-function chooseSkill(c: Combatant, h: Hero | null): string | null {
-  const lo = h ? activeLoadout(h) : null
+function chooseSkill(c: Combatant, h: Hero | null, team: Combatant[], build?: Battle['build']): string | null {
+  const lo = h ? build ?? activeLoadout(h) : null
   let best: string | null = null
   let bestPower = -1
   for (const id of c.skills) {
     const sk = SKILL_BY_ID[id]
     if (!sk) continue
     if ((c.cds[id] ?? 0) > 0) continue
-    if (sk.mpCost > c.mp) continue
+    if (manaCost(id, h) > c.mp) continue
+    const wounded = team.some(member => member.hp > 0 && member.hp < member.hpMax * 0.6)
+    if (sk.kind === 'heal' && !(id === 'revive' || c.side === 'ally' ? wounded : c.hp < c.hpMax * 0.6)) continue
+    if (id === 'focus' && c.mp > c.mpMax * 0.35) continue
+    if (sk.kind === 'buff' && c.effects?.[id as 'aim' | 'ward' | 'berserk']) continue
     const lv = lo ? (lo.skills[id] ?? 1) : 1
     // 血少的時候優先補
-    const p = sk.kind === 'heal' && c.hp < c.hpMax * 0.45 ? 99 : sk.power * (1 + lv * 0.1)
+    const p = sk.kind === 'heal' ? 99 : sk.kind === 'buff' ? 6 : sk.power * (1 + lv * 0.1)
     if (p > bestPower) { bestPower = p; best = id }
   }
   return best
@@ -630,10 +667,17 @@ function autoDrink(b: Battle, c: Combatant, h: Hero | null): boolean {
   return false
 }
 
-function act(b: Battle, c: Combatant, h: Hero | null, haste: number, skipCd = false) {
+function act(b: Battle, c: Combatant, h: Hero | null, haste: number, skipCd = false, basic = false) {
   if (c.hp <= 0) return
   // 玩家即時施放時不要再扣一次冷卻 —— 那一回合的冷卻已經在 tick 裡扣過了
-  if (!skipCd) for (const k of Object.keys(c.cds)) if (c.cds[k] > 0) c.cds[k]--
+  if (!skipCd) {
+    if (c.side !== 'hero') coolDown(c)
+    if (c.effects) for (const key of ['ward', 'aim', 'berserk'] as const) {
+      const left = c.effects[key] ?? 0
+      if (left > 1) c.effects[key] = left - 1
+      else delete c.effects[key]
+    }
+  }
   // 喝藥不佔回合，所以放在最前面：先把命保住，這一回合照樣出手
   autoDrink(b, c, h)
 
@@ -649,35 +693,65 @@ function act(b: Battle, c: Combatant, h: Hero | null, haste: number, skipCd = fa
   let skillId: string | null = null
   if (c.side === 'hero' && b.queued) {
     const sk = SKILL_BY_ID[b.queued]
-    if (sk && (c.cds[b.queued] ?? 0) <= 0 && sk.mpCost <= c.mp) skillId = b.queued
+    if (sk && (c.cds[b.queued] ?? 0) <= 0 && manaCost(sk.id, h) <= c.mp) skillId = b.queued
     b.queued = undefined
   }
-  if (!skillId) skillId = chooseSkill(c, h)
+  if (!basic && !skillId) skillId = chooseSkill(c, h, ourSide, b.build)
 
   // 王的重擊：先蓄力一回合預告，落下時傷害兩倍。
   // 這是整場戰鬥唯一需要玩家「反應」的節點 —— 看到預告就按格擋。
-  if (c.side === 'foe' && MONSTER_BY_ID[c.art]?.boss) {
+  if (c.side === 'foe' && isGuardian(c)) {
     if ((c.charge ?? 0) > 0) {
       c.charge = 0
-      const tgt = focused ?? pick(targets)
-      let { dmg } = damage(c, tgt, 2.0)
+      const tgt = targets.find(unit => unit.uid === c.chargeTarget) ?? targets[0]
+      c.chargeTarget = undefined
+      const trait = b.expedition ? GUARDIAN_TRAITS[b.placeId] : 'heavy'
+      const fury = trait === 'fury' && c.hp < c.hpMax * .4
+      let { dmg } = damage(c, tgt, fury ? 2.6 : 2)
       const blocked = tgt.uid === b.hero.uid && b.guarding
       if (blocked) {
         dmg = Math.round(dmg * 0.3)
         fx(b, tgt.uid, 'guard')
       }
+      const actual = Math.min(dmg, tgt.hp)
       tgt.hp = Math.max(0, tgt.hp - dmg)
+      // All secondary effects can be prevented with a timed guard.
+      if (!blocked && (trait === 'siphon' || trait === 'eclipse')) {
+        const heal = Math.min(c.hpMax - c.hp, Math.round(actual * 0.6))
+        c.hp += heal
+        if (heal) {
+          fx(b, c.uid, 'heal', heal)
+          say(b, 'heal', t('{who} 吸收 {amount} 生命', { who: t(c.name), amount: heal }))
+        }
+        if (trait === 'eclipse') {
+          const lost = Math.min(tgt.mp, Math.round(tgt.mpMax * .2))
+          tgt.mp -= lost
+          say(b, 'info', t('日蝕奪走 {amount} 魔力', { amount: lost }))
+        }
+      }
+      if (!blocked && trait === 'storm' && targets.length > 1) {
+        const splash = Math.max(1, Math.round(dmg * .4))
+        for (const unit of targets) {
+          if (unit === tgt) continue
+          unit.hp = Math.max(0, unit.hp - splash)
+          fx(b, unit.uid, 'hurt', splash)
+          if (!unit.hp) fx(b, unit.uid, 'die')
+        }
+        say(b, 'hit', t('風暴對其他隊員各造成 {dmg} 傷害', { dmg: splash }))
+      }
       fx(b, c.uid, 'attack')
       fx(b, tgt.uid, 'crit', dmg)
       say(b, 'crit', blocked
         ? t('你擋下了 {who} 的重擊！只受到 {dmg} 傷害', { who: t(c.name), dmg })
         : t('{who} 的重擊命中 {target}，造成 {dmg} 傷害！', { who: t(c.name), target: t(tgt.name), dmg }))
-      b.guarding = false
+      if (blocked) b.guarding = false
       if (tgt.hp === 0) { fx(b, tgt.uid, 'die'); say(b, 'death', t('{name} 倒下了', { name: t(tgt.name) })) }
       return
     }
-    if (Math.random() < 0.3) {
+    if (b.expedition ? !(c.cds.heavy > 0) : Math.random() < 0.3) {
       c.charge = 1
+      c.cds.heavy = 3
+      c.chargeTarget = b.hero.uid
       fx(b, c.uid, 'charge')
       say(b, 'info', t('{who} 開始蓄力…下一擊會很痛', { who: t(c.name) }))
       return
@@ -687,7 +761,11 @@ function act(b: Battle, c: Combatant, h: Hero | null, haste: number, skipCd = fa
   if (!skillId) {
     // 沒技能可用就普攻
     const tgt = focused ?? pick(targets)
-    const { dmg, crit } = damage(c, tgt, 1, 0, !!h && hasSecret(h, 'giantslayer'))
+    const hit = damage(c, tgt, 1, 0, !!h && hasSecret(h, 'giantslayer'))
+    const crit = hit.crit
+    const blocked = c.side === 'foe' && tgt.uid === b.hero.uid && b.guarding
+    const dmg = blocked ? Math.max(1, Math.round(hit.dmg * 0.3)) : hit.dmg
+    if (blocked) { b.guarding = false; fx(b, tgt.uid, 'guard') }
     tgt.hp = Math.max(0, tgt.hp - dmg)
     fx(b, c.uid, 'attack')
     fx(b, tgt.uid, crit ? 'crit' : 'hurt', dmg)
@@ -700,17 +778,19 @@ function act(b: Battle, c: Combatant, h: Hero | null, haste: number, skipCd = fa
   }
 
   const sk = SKILL_BY_ID[skillId]
-  const lo = h ? activeLoadout(h) : null
+  const lo = h ? b.build ?? activeLoadout(h) : null
   const lv = lo ? (lo.skills[skillId] ?? 1) : 1
-  const scaleBonus = h ? computeStats(h).attrs[sk.scale] / 60 : lv * 0.05
+  const scaleBonus = h ? (b.build ?? computeStats(h)).attrs[sk.scale] / 60 : lv * 0.05
   // 彩蛋技能「苦行者」：不喝藥水通關三次地城才拿得到，回報是魔力更耐用
-  const mpCost = h && hasSecret(h, 'ascetic') ? Math.round(sk.mpCost * 0.8) : sk.mpCost
+  const mpCost = manaCost(skillId, h)
   c.mp = Math.max(0, c.mp - mpCost)
   c.cds[skillId] = Math.max(0, Math.round(sk.cd * (1 - haste)))
 
   if (sk.kind === 'heal') {
     const amount = Math.round(sk.power * (12 + lv * 6) * (1 + scaleBonus))
-    const pool = skillId === 'revive' ? [c, ...b.allies].filter((x) => x.hp > 0) : [c]
+    const living = ourSide.filter(unit => unit.hp > 0)
+    const pool = skillId === 'revive' ? living : c.side === 'ally'
+      ? [living.reduce((a, other) => other.hp / other.hpMax < a.hp / a.hpMax ? other : a)] : [c]
     for (const t of pool) {
       t.hp = Math.min(t.hpMax, t.hp + amount)
       fx(b, t.uid, 'skill', undefined, skillId)
@@ -729,11 +809,12 @@ function act(b: Battle, c: Combatant, h: Hero | null, haste: number, skipCd = fa
         who: t(c.name), skill: t(sk.name), amount,
       }))
     } else if (skillId === 'ward') {
-      c.def = Math.round(c.def * (1 + sk.power * 0.2))
+      c.effects = { ...c.effects, ward: 3 }
       say(b, 'info', t('{who} 施放「{skill}」，防禦提升', { who: t(c.name), skill: t(sk.name) }))
     } else {
-      c.atk = Math.round(c.atk * (1 + sk.power * 0.25))
-      say(b, 'info', t('{who} 施放「{skill}」，攻擊提升', { who: t(c.name), skill: t(sk.name) }))
+      const effect = skillId === 'aim' ? 'aim' : 'berserk'
+      c.effects = { ...c.effects, [effect]: 4 }
+      say(b, 'info', t(skillId === 'aim' ? '{who} 施放「{skill}」，暴擊率提升' : '{who} 施放「{skill}」，攻擊提升', { who: t(c.name), skill: t(sk.name) }))
     }
     return
   }
@@ -742,12 +823,22 @@ function act(b: Battle, c: Combatant, h: Hero | null, haste: number, skipCd = fa
     ? targets.reduce((a, x) => (x.hp / x.hpMax < a.hp / a.hpMax ? x : a), targets[0])
     : (focused ?? pick(targets))
   let { dmg, crit } = damage(c, tgt, sk.power * (1 + lv * 0.08), scaleBonus, !!h && hasSecret(h, 'giantslayer'))
-  if (skillId === 'snipe') { crit = true; dmg = Math.round(dmg * 1.4) }
+  if (skillId === 'snipe') { if (!crit) dmg = Math.round(dmg * 1.8); crit = true }
   if (skillId === 'execute' && tgt.hp < tgt.hpMax * 0.3) dmg = Math.round(dmg * 1.6)
   tgt.hp = Math.max(0, tgt.hp - dmg)
   fx(b, c.uid, 'attack')
   fx(b, tgt.uid, 'skill', undefined, skillId)   // 技能專屬特效，疊在目標身上
   fx(b, tgt.uid, crit ? 'crit' : 'hurt', dmg)
+  if (crit && c.side !== 'foe') b.critHits++
+  if (skillId === 'cleave') {
+    for (const other of targets) {
+      if (other === tgt || other.hp <= 0) continue
+      const splash = Math.max(1, Math.round(dmg * 0.45))
+      other.hp = Math.max(0, other.hp - splash)
+      fx(b, other.uid, 'hurt', splash)
+      if (!other.hp) fx(b, other.uid, 'die')
+    }
+  }
   if (c.leech > 0) c.hp = Math.min(c.hpMax, c.hp + Math.round(dmg * c.leech))
   say(b, crit ? 'crit' : 'hit', t('{who} 使用「{skill}」對 {target} 造成 {dmg} 傷害{crit}', {
     who: t(c.name), skill: t(sk.name), target: t(tgt.name), dmg, crit: crit ? t('（暴擊！）') : '',
@@ -768,13 +859,15 @@ export function drinkPotion(b: Battle, h: Hero, kind: 'hp' | 'mp'): boolean {
   // 沒扣藥水、沒回血，但整場已經被標記成喝過藥水，
   // 「苦行者」彩蛋（不喝藥水通關三次地城）就這樣被一個誤觸廢掉。
   // 玩家看到藥水數量沒少，根本不會知道發生了什麼。
-  if (b.over || h.potions[kind] <= 0) return false
+  if (b.over || b.expedition?.camp || b.hero.hp <= 0 || h.potions[kind] <= 0) return false
   const c = b.hero
   if (kind === 'hp' && c.hp >= c.hpMax) return false
   if (kind === 'mp' && c.mp >= c.mpMax) return false
   b.potionUsed = true
+  if (b.expedition) b.expedition.tally.potions++
   h.potions[kind]--
-  const amount = Math.round((kind === 'hp' ? c.hpMax : c.mpMax) * 0.4)
+  const max = kind === 'hp' ? c.hpMax : c.mpMax
+  const amount = Math.min(max - c[kind], Math.round(max * 0.4))
   if (kind === 'hp') {
     c.hp = Math.min(c.hpMax, c.hp + amount)
     fx(b, c.uid, 'heal', amount)
@@ -789,7 +882,7 @@ export function drinkPotion(b: Battle, h: Hero, kind: 'hp' | 'mp'): boolean {
 
 /** 進入格擋姿態，撐到下一次被打為止 */
 export function guard(b: Battle): boolean {
-  if (b.over || b.guarding) return false
+  if (b.over || b.guarding || b.expedition?.camp) return false
   b.guarding = true
   fx(b, b.hero.uid, 'guard')
   say(b, 'info', t('你舉起武器格擋'))
@@ -812,9 +905,9 @@ export function castNow(b: Battle, h: Hero, skillId: string): boolean {
   if (b.over) return false
   const c = b.hero
   const sk = SKILL_BY_ID[skillId]
-  if (!sk || c.hp <= 0 || (c.cds[skillId] ?? 0) > 0 || sk.mpCost > c.mp) return false
+  if (!sk || b.expedition?.camp || !c.skills.includes(skillId) || c.hp <= 0 || (c.cds[skillId] ?? 0) > 0 || manaCost(skillId, h) > c.mp) return false
   b.queued = skillId
-  act(b, c, h, computeStats(h).haste, true)
+  act(b, c, h, b.build?.haste ?? computeStats(h).haste, true)
   b.queued = undefined
   return true
 }
@@ -839,8 +932,11 @@ function findUnit(b: Battle, uid: string): Combatant | undefined {
  * 玩家下令，開始結算這一回合。
  * skill 傳 null 代表普攻；target 沒傳就用目前的集火目標。
  */
-export function commitOrder(b: Battle, skill: string | null, target?: string): boolean {
-  if (b.over || b.phase !== 'input') return false
+export function commitOrder(b: Battle, skill: string | null, target?: string, hero: Hero | null = null): boolean {
+  if (b.over || b.expedition?.camp || b.phase !== 'input') return false
+  if (skill !== null && (!b.hero.skills.includes(skill) || !SKILL_BY_ID[skill]
+    || (b.hero.cds[skill] ?? 0) > 0 || manaCost(skill, hero) > b.hero.mp)) return false
+  if (target && !b.foes.some(foe => foe.uid === target && foe.hp > 0)) return false
   b.order = { skill, target: target ?? b.focus }
   if (target) b.focus = target
   b.queue = turnOrder(b)
@@ -856,21 +952,21 @@ export function commitOrder(b: Battle, skill: string | null, target?: string): b
  * 而不是一瞬間跳完整個回合、只留下一堆看不懂的傷害數字。
  */
 export function stepTurn(b: Battle, h: Hero): boolean {
-  if (b.over || b.phase !== 'resolve') return false
-  const st = computeStats(h)
-
+  if (b.over || b.expedition?.camp || b.phase !== 'resolve') return false
   while (b.queue.length) {
     const uid = b.queue.shift()!
     const c = findUnit(b, uid)
     if (!c || c.hp <= 0) continue
     if (c.uid === b.hero.uid) {
       b.queued = b.order?.skill ?? undefined
-      act(b, c, h, st.haste)
+      act(b, c, h, b.build?.haste ?? computeStats(h).haste, false, b.order?.skill === null)
       b.queued = undefined
     } else {
       act(b, c, null, c.side === 'ally' ? 0.1 : 0)
     }
+    const cleared = b.foes.every(foe => foe.hp <= 0)
     settle(b, h)
+    if (b.over || cleared || b.expedition?.camp) b.queue = []
     if (b.queue.length === 0) endRound(b, h)
     return true
   }
@@ -878,7 +974,14 @@ export function stepTurn(b: Battle, h: Hero): boolean {
   return false
 }
 
+function coolDown(c: Combatant) {
+  for (const id of Object.keys(c.cds)) if (c.cds[id] > 0) c.cds[id]--
+}
+
 function endRound(b: Battle, h: Hero) {
+  // The hero's cooldowns are visible before choosing a move. Count down before
+  // opening input, so manual orders and auto see the same available skills.
+  coolDown(b.hero)
   // 彩蛋技能「復仇者」：倒下十次才拿得到的常駐再生。
   // 放在回合結束而不是每次行動 —— 掛在行動上的話，隊友越多回得越快，
   // 那不是「常駐再生」是「隊伍規模獎勵」。
@@ -887,7 +990,7 @@ function endRound(b: Battle, h: Hero) {
   }
   b.phase = 'input'
   b.order = undefined
-  b.guarding = false
+  // Guard protects the next incoming hit, including a telegraphed heavy attack.
   // 集火目標死了就清掉，不然畫面上會一直標著一個空位
   if (b.focus && !b.foes.some((f) => f.uid === b.focus && f.hp > 0)) b.focus = undefined
   settle(b, h)
@@ -900,17 +1003,18 @@ function endRound(b: Battle, h: Hero) {
  * 「其中一種模式忘了換波」這種只在某個模式下才復現的 bug。
  */
 function settle(b: Battle, h: Hero): void {
-  if (b.over) return
+  if (b.over || b.expedition?.camp) return
   // 清掉倒下的敵人，結算獎勵
   const dead = b.foes.filter((f) => f.hp <= 0)
   if (dead.length) {
     const place = b.kind === 'field' ? ZONE_BY_ID[b.placeId] : DUNGEON_BY_ID[b.placeId]
     const lvl = place?.minLevel ?? 1
+    const wave = b.expedition ? encounter(b.placeId, b.expedition) : undefined
     for (const d of dead) {
       // 用 art（怪物 id）查，不要用名字 —— 精英怪的名字被改過，查名字會落空
-      const m = MONSTER_BY_ID[d.art]
+      const m = wave ? wave.find(foe => foe.id === d.art) : MONSTER_BY_ID[d.art]
       // 超級菁英一隻抵一整波。倍率隨階級走，不然到後期又變成不值得打
-      const bonus = d.super ? 9 + d.super * 4 : d.elite ? 2.2 : 1
+      const bonus = b.expedition ? trailBounty(b.expedition) : d.super ? 9 + d.super * 4 : d.elite ? 2.2 : 1
       // 等級差懲罰：主角遠高於怪物時經驗大幅衰減。
       // 沒有這個的話，最有效率的玩法是一直刷新手草原 —— 那不是遊戲，是掛機。
       const gap = h.level - (m?.level ?? 1)
@@ -945,7 +1049,7 @@ function settle(b: Battle, h: Hero): void {
         say(b, 'loot', t('拾獲 {item}', { item: itemLabel(it.name) }))
       }
       // 王也會掉抽卡券，這是券的主要來源 —— 不然抽卡只能靠金幣換，等於沒有第二條路
-      if (m?.boss) { b.tickets.ally += 1; b.tickets.gear += 1 }
+      if (m?.boss && !b.expedition) { b.tickets.ally += 1; b.tickets.gear += 1 }
       // 寵物：打王有機會遇到一隻願意跟你走的
       const petChance = m?.boss ? PET_DROP_CHANCE.boss : d.elite ? PET_DROP_CHANCE.elite : 0
       if (petChance && Math.random() < petChance) {
@@ -969,6 +1073,17 @@ function settle(b: Battle, h: Hero): void {
 
   // 這一波清完 → 下一波 / 下一間 / 王
   if (!b.foes.length) {
+    if (b.expedition) {
+      if (b.expedition.stage === 3) {
+        b.over = true
+        b.result = 'win'
+        say(b, 'info', t('{name} 通關！', { name: t(ZONE_BY_ID[b.placeId].name) }))
+      } else {
+        b.expedition.camp = true
+        b.focus = undefined
+      }
+      return
+    }
     if (b.kind === 'field') {
       spawnWave(b, ZONE_BY_ID[b.placeId]?.monsters ?? ['slime'], waveSize(h.level, 'field'), h.level)
       return
@@ -995,19 +1110,21 @@ function settle(b: Battle, h: Hero): void {
 }
 
 
-/** 舊的即時模式：整個回合一次跑完（自動掛機用） */
+/** Automatic play drains the same queue. Switching modes cannot grant an extra round. */
 export function stepBattle(b: Battle, h: Hero): void {
-  if (b.over) return
-  b.tick++
-  b.phase = 'input'
-  if (b.focus && !b.foes.some((f) => f.uid === b.focus && f.hp > 0)) b.focus = undefined
-  const st = computeStats(h)
+  if (b.over || b.expedition?.camp) return
+  if (h.play?.autoGuard && b.foes.some(f => f.charge && f.chargeTarget === b.hero.uid)) guard(b)
+  if (b.phase !== 'resolve') {
+    if (b.focus && !b.foes.some(f => f.uid === b.focus && f.hp > 0)) b.focus = undefined
+    if (!commitOrder(b, null)) return
+    b.order = undefined
+  }
+  while (b.phase === 'resolve' && !b.over && !b.expedition?.camp) stepTurn(b, h)
+}
 
-  act(b, b.hero, h, st.haste)
-  if (b.pet) act(b, b.pet, null, 0)
-  for (const a of b.allies) act(b, a, null, 0.1)
-  for (const f of b.foes) act(b, f, null, 0)
-  settle(b, h)
+export function needsCollection(b: Battle) {
+  return !b.settled && !!(b.over || b.xp || b.gold || b.kills || b.loot.length || b.petDrop || b.potionDrops.hp
+    || b.potionDrops.mp || b.tickets.ally || b.tickets.gear || b.critHits || b.superKills)
 }
 
 /** 把戰鬥結算進角色；回傳升了幾級 */
@@ -1020,6 +1137,17 @@ export function collect(h: Hero, b: Battle): {
   /** 背包滿了自動賣掉的雜物 */
   trimmed: { count: number; gold: number }
 } {
+  if (b.settled) return { levels: 0, loot: [], secrets: [], allyUps: [], secretAllies: [], uniquesGrown: [],
+    trimmed: { count: 0, gold: 0 } }
+  if (b.expedition) {
+    const tally = b.expedition.tally
+    tally.gold += Math.round(b.gold * (hasSecret(h, 'collector') ? 1.15 : 1))
+    tally.xp += b.xp
+    tally.kills += b.kills
+    tally.gear += b.loot.length
+    trailReward(h, b)
+  }
+  if (b.over) b.settled = true
   h.tally ??= { deathStreak: 0, crits: 0, superKills: 0, cleanClears: 0, breaks: 0 }
   h.tickets ??= { ally: 0, gear: 0 }
   // 「蒐藏家」：把人形夥伴收齊之後金幣多拿一成五
@@ -1043,7 +1171,7 @@ export function collect(h: Hero, b: Battle): {
   b.petDrop = undefined
 
   // 出戰的寵物跟著長經驗
-  const active = h.pets.find((p) => p.id === h.activePet)
+  const active = h.pets.find(p => 'pet-' + p.id === b.pet?.uid)
   if (active) growPet(active, b.xp)
 
   // 上場的夥伴也各自長經驗。

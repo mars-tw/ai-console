@@ -1,17 +1,19 @@
-// ⚔️ 冒險分頁：邊工作邊玩的小型 MMORPG
-//
-// 沒有職業：近戰 / 遠程 / 魔法 / 信仰四條線自己混。
-// 裝備、技能、屬性各存一套，隨時整組換掉。
-// 戰鬥是 tick 制，所以切到別的分頁去工作時它也會自己打。
-
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import BattleScene from '@/components/BattleScene'
-import { itemLabel, t, useLang } from '@/i18n'
+// 星火遠征、野外掛機與副本共用角色、戰鬥引擎及存檔。
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { MemberPortrait, TrailMap, type MapCursor } from './TrailMap'
+import TrailBattle from './TrailBattle'
+import AdventureSave from './AdventureSave'
+import type { Backup } from '@/rpg/backup'
+import { canExplore, type CampChoice, type TrailTier } from '@/rpg/expedition'
+import { ownership, retryOwnership, subscribeOwner } from '@/rpg/ownership'
+import { trainingPlan } from '@/rpg/training'
+import './adventure.css'
+import { getLang, itemLabel, t, useLang } from '@/i18n'
 import { useReadable } from '@/theme'
 import { DUNGEONS, RARITY_ORDER, SKILLS_OF_LINE, SKILL_BY_ID, ZONES } from '@/rpg/data'
 import {
   activeLoadout, attrLeft, autoEquipBest, collect, computeStats, isUpgrade,
-  itemById, itemScore, junkOf, linePoints, skillLeft, skillUnlocked, startBattle, stepBattle,
+  itemById, itemScore, junkOf, leaveCamp, linePoints, needsCollection, skillLeft, skillUnlocked, startBattle, startExpedition, stepBattle,
   xpForLevel, type Battle,
 } from '@/rpg/engine'
 import { SHOP, type BuyResult, type ShopEntry } from '@/rpg/shop'
@@ -26,10 +28,10 @@ import {
   enhance, enhanceCost, odds, type EnhanceOutcome,
 } from '@/rpg/enhance'
 import { SECRETS } from '@/rpg/secrets'
-import { loadArena, loadBattle, loadHero, resetHero, saveArena, saveBattle, saveHero } from '@/rpg/save'
+import { loadArena, loadBattle, loadHero, replaceSave, resetHero, saveArena, saveBattle, saveHero, saveTurn, saveStatus, subscribeSave } from '@/rpg/save'
 import {
   armRestart, cancelRestart, drainPending, restartPending, restartRemainingSeconds,
-  setAuto as setSessionAuto, setMounted, setRestart, startSession,
+  setAuto as setSessionAuto, setMounted, setRestart, TICK_MS,
 } from '@/rpg/session'
 import { commitOrder, guard, setFocus, stepTurn, drinkPotion, petXpForLevel } from '@/rpg/engine'
 import {
@@ -41,13 +43,11 @@ import {
 } from '@/rpg/types'
 import type { ToolStatus } from '@/types/data'
 
-const TICK_MS = 1400        // 自動模式：一次心跳跑完一個回合
-const ACTION_MS = 620       // 回合制：每個人出手之間的間隔，留時間播動畫
+const ACTION_MS = 360       // 回合制：每個人出手之間的間隔，留時間播動畫
 
 const LINE_COLOR: Record<Line, string> = {
   melee: '#f87171', ranged: '#4ade80', magic: '#60a5fa', faith: '#fbbf24',
 }
-/** 每隻龍擅長的技能線 */
 function Bar({ v, max, color, h = 6 }: { v: number; max: number; color: string; h?: number }) {
   const pct = max > 0 ? Math.max(0, Math.min(100, (v / max) * 100)) : 0
   return (
@@ -172,8 +172,28 @@ function pullButtonLabel(label: string, cost: { tickets: number; gold: number })
   return t('{label} 🪙{g}', { label, g: cost.gold })
 }
 
-export default function Adventure({ tools }: Props) {
-  useLang()   // 語言一換就重繪
+export default function Adventure(props: Props) {
+  const state = useSyncExternalStore(subscribeOwner, ownership, ownership)
+  const en = useLang() === 'en'
+  if (state !== 'ready') return <div className="ember-game min-h-0 flex-1 overflow-y-auto">
+    <div className="ember-frame">
+      <section className="ember-save" role="status" data-ownership={state}>
+        <h3>{en ? 'Ember Trails' : '星火遠征'}</h3>
+        {state === 'waiting'
+          ? <p>{en ? 'Waiting for the save. If another window is playing, pause and leave Adventure there. This window will take over automatically.'
+            : '正在等候存檔。如果另一個視窗正在遊玩，請先在那裡暫停並切離冒險，這個視窗會自動接手。'}</p>
+          : <><p>{en ? 'Cannot access the save in this window.' : '這個視窗目前無法使用存檔。'}</p>
+            <div className="ember-save-actions"><button onClick={retryOwnership}>{en ? 'Retry' : '重試'}</button></div></>}
+      </section>
+    </div>
+  </div>
+  return <AdventureGame {...props} />
+}
+
+function AdventureGame({ tools }: Props) {
+  const en = useLang() === 'en'
+  const txt = (zh: string, english: string) => en ? english : zh
+  const persistence = useSyncExternalStore(subscribeSave, saveStatus, saveStatus)
   // 資料驅動的色票是照深底挑的，亮色主題下要壓暗才讀得清楚
   const tone = useReadable()
   const [hero, setHero] = useState<Hero>(() => loadHero())
@@ -181,15 +201,30 @@ export default function Adventure({ tools }: Props) {
   // 而離場期間 session 的心跳會繼續推進並寫回存檔，所以這裡讀到的
   // 已經是「你不在的時候打到哪」的最新進度。
   const [battle, setBattle] = useState<Battle | null>(() => loadBattle())
-  const [auto, setAuto] = useState(true)
+  const auto = hero.play?.auto ?? true
+  const paused = hero.play?.paused === true
+  const speed = hero.play?.speed ?? 1
+  const camp = battle?.expedition?.camp === true
+  const running = !!battle && !battle.over && !camp
+  const [tab, setTab] = useState<'trail' | 'hero' | 'party' | 'skills' | 'gear' | 'bag' | 'shop' | 'gacha' | 'secret'>('trail')
+  const [cursor, setCursor] = useState<MapCursor | undefined>(() => battle ? {
+    mode: battle.expedition ? 'trail' : battle.kind,
+    region: battle.kind === 'field' ? battle.placeId : ZONES[0].id,
+    dungeon: battle.kind === 'dungeon' ? battle.placeId : DUNGEONS[0].id,
+    tier: battle.expedition?.tier ?? 'normal',
+  } : undefined)
+  const [trainingLine, setTrainingLine] = useState<Line>('melee')
+  const [pendingReset, setPendingReset] = useState(false)
+  const top = useRef<HTMLDivElement>(null)
+  const noticeTimer = useRef(0)
+  useEffect(() => { top.current?.scrollTo({ top: 0 }) }, [tab, camp, battle?.over])
   const [party, setPartyState] = useState<string[]>(() => hero.party ?? [])
-  const [tab, setTab] = useState<'skills' | 'gear' | 'bag' | 'shop' | 'gacha' | 'secret'>('skills')
   // 背包篩選
   const [fSlot, setFSlot] = useState<Slot | 'all'>('all')
   const [fRarity, setFRarity] = useState<Rarity | 'all'>('all')
   const [fUpgrade, setFUpgrade] = useState(false)
   const [fSort, setFSort] = useState<'score' | 'ilvl' | 'rarity'>('score')
-  const [notice, setNotice] = useState('')
+  const [notice, setNotice] = useState<{ message: string; en: boolean } | null>(null)
   /** 抽卡結果：最近一次的清單，抽完停在畫面上，不然十連刷過去什麼都看不到 */
   const [pulls, setPulls] = useState<{ label: string; color: string; note?: string }[]>([])
   const [autoRestartSeconds, setAutoRestartSeconds] = useState<number | null>(() => restartRemainingSeconds())
@@ -198,12 +233,16 @@ export default function Adventure({ tools }: Props) {
   const battleRef = useRef(battle)
   const partyRef = useRef(party)
   useEffect(() => { partyRef.current = party }, [party])
-  /** 手動模式排隊的技能：放在 ref，不去改動 state 物件 */
-  // ref 只在 effect 裡更新，不在 render 期間寫
+  const flash = useCallback((message: string) => {
+    clearTimeout(noticeTimer.current)
+    setNotice({ message, en: getLang() === 'en' })
+    noticeTimer.current = window.setTimeout(() => setNotice(null), 3500)
+  }, [])
   const autoRef = useRef(auto)
-  useEffect(() => { autoRef.current = auto }, [auto])
-  // 掛機開關要讓模組心跳也知道 —— 離場後由它接手推進
-  useEffect(() => { setSessionAuto(auto) }, [auto])
+  useEffect(() => {
+    autoRef.current = auto
+    setSessionAuto(auto && !paused && persistence === 'ready')
+  }, [auto, paused, persistence])
   /**
    * 跟模組心跳交接。
    *
@@ -213,12 +252,13 @@ export default function Adventure({ tools }: Props) {
    * 回來時把離場期間的事件補報一次。
    */
   useEffect(() => {
-    startSession()
     setMounted(true)
-    const missed = drainPending()
-    if (missed.length) setTimeout(() => flash(missed.join('；')), 0)
-    return () => setMounted(false)
-  }, [])
+    const pending = window.setTimeout(() => {
+      const missed = drainPending()
+      if (missed.length) flash(missed.join(' · '))
+    }, 0)
+    return () => { clearTimeout(pending); clearTimeout(noticeTimer.current); setMounted(false) }
+  }, [flash])
   useEffect(() => { heroRef.current = hero }, [hero])
   useEffect(() => { battleRef.current = battle }, [battle])
 
@@ -228,23 +268,18 @@ export default function Adventure({ tools }: Props) {
   const attrPts = attrLeft(hero)
   const skillPts = skillLeft(hero)
 
-  const flash = (m: string) => { setNotice(m); setTimeout(() => setNotice(''), 3500) }
+  // Roll and persist outside React's state updater. Strict Mode may replay an updater.
   const update = useCallback((fn: (h: Hero) => void) => {
-    setHero((prev) => {
-      const next: Hero = JSON.parse(JSON.stringify(prev))
-      fn(next)
-      saveHero(next)
-      // heroRef 要當場同步。
-      //
-      // 戰鬥心跳每一拍是「讀 heroRef.current → 收獎勵 → saveHero(h)」，
-      // 而 heroRef 原本只靠 useEffect 更新（下一次 render 之後才生效）。
-      // 玩家在兩拍之間配點或買東西的話，心跳會拿還沒更新的舊快照寫檔，
-      // 剛加的點數與剛買的道具就這樣被蓋掉 —— 而且沒有任何錯誤訊息，
-      // 玩家只會覺得「我明明點了」。
-      heroRef.current = next
-      return next
-    })
+    const next: Hero = structuredClone(heroRef.current)
+    fn(next)
+    heroRef.current = next
+    setHero(next)
+    saveHero(next)
   }, [])
+  const settings = (patch: Partial<NonNullable<Hero['play']>>) => update(h => {
+    h.play = { auto: true, speed: 1, autoGuard: false, ...h.play, ...patch }
+  })
+  const toggleAuto = () => settings({ auto: !auto })
 
   /**
    * 夥伴的風味狀態。單機模式下一律揪得到（ok 恆為 true），
@@ -259,60 +294,46 @@ export default function Adventure({ tools }: Props) {
     }
   }
 
-  /**
-   * 戰鬥心跳。
-   *
-   * 兩種節奏共用同一顆計時器：
-   *   自動模式 → 每次心跳跑完一整個回合（掛機用）
-   *   手動模式 → 只在「結算中」才放出下一個行動；「等下令」時完全不動，
-   *              停在那裡等你按技能。這就是回合制的手感。
-   * 結算中的間隔刻意比較短，讓一個回合裡每個人出手看得清楚又不拖。
-   */
+  // One cancellable timeout per action. A manual turn at rest, camp, pause and
+  // the world map do not wake up to poll. Background play uses the same engine.
+  const tick = battle?.tick
+  const phase = battle?.phase
+  const queueLength = battle?.queue.length
+  const place = battle?.placeId
   useEffect(() => {
-    let timer = 0
-    const beat = () => {
+    if (!running || paused || persistence !== 'ready' || (!auto && phase !== 'resolve')) return
+    const timer = window.setTimeout(() => {
       const b = battleRef.current
       const h = heroRef.current
-      if (!b || b.over) { timer = window.setTimeout(beat, TICK_MS); return }
-      let gap = TICK_MS
-      if (autoRef.current) {
-        stepBattle(b, h)
-      } else if (b.phase === 'resolve') {
-        // 佇列空了卻還停在結算中 = 有東西沒收尾，直接把它推回等待下令，
-        // 免得玩家卡在一個按不了任何鍵的畫面
-        if (!b.queue.length) { b.phase = 'input' } else { stepTurn(b, h) }
-        gap = ACTION_MS
-      } else {
-        timer = window.setTimeout(beat, 120)   // 等下令：只是輪詢，不推進戰鬥
-        return
-      }
-      // 每回合把獎勵收進角色，這樣掛著離開也不會白打
-      if (b.xp || b.gold || b.loot.length) {
+      if (!b || b.over || b.expedition?.camp || h.play?.paused) return
+      const hp = h.potions.hp, mp = h.potions.mp
+      if (autoRef.current) stepBattle(b, h)
+      else if (b.phase === 'resolve') stepTurn(b, h)
+      else return
+      const payout = needsCollection(b)
+      if (payout) {
         const gained = collect(h, b)
-        // 一個 tick 只報一件，所以順序就是優先級。由高到低：
-        //   1. 彩蛋（一輩子一次，不講就不會發現）
-        //   2. 背包自動清理（有東西被賣掉了，是不可逆的動作）
-        //   3. 升級／成長（會重複發生，而且等級數字本來就在畫面上）
-        if (gained.secretAllies.length) flash(t('✦ 有人加入了：{name}', { name: gained.secretAllies.map((x) => t(x)).join('、') }))
-        else if (gained.secrets.length) flash(t('🔮 解鎖隱藏技能：{name}', { name: gained.secrets.map((x) => t(x)).join('、') }))
+        if (gained.secretAllies.length) flash(t('✦ 有人加入了：{name}', { name: gained.secretAllies.map(x => t(x)).join('、') }))
+        else if (gained.secrets.length) flash(t('🔮 解鎖隱藏技能：{name}', { name: gained.secrets.map(x => t(x)).join('、') }))
         else if (gained.trimmed.count) flash(t('背包滿了，自動賣掉 {n} 件雜物換 {g} 金', { n: gained.trimmed.count, g: gained.trimmed.gold }))
         else if (gained.levels > 0) flash(t('升到 Lv.{lv}！獲得技能點與屬性點', { lv: h.level }))
-        else if (gained.uniquesGrown.length) flash(t('✦ {name} 跟著你變強了', { name: gained.uniquesGrown.map((x) => t(x)).join('、') }))
-        else if (gained.allyUps.length) flash(t('{who} 升級了', { who: gained.allyUps.map((x) => t(x)).join('、') }))
-        saveHero(h)
-        setHero({ ...h })
+        else if (gained.uniquesGrown.length) flash(t('✦ {name} 跟著你變強了', { name: gained.uniquesGrown.map(x => t(x)).join('、') }))
+        else if (gained.allyUps.length) flash(t('{who} 升級了', { who: gained.allyUps.map(x => t(x)).join('、') }))
       }
+      const changed = payout || hp !== h.potions.hp || mp !== h.potions.mp
       const next = { ...b }
-      battleRef.current = next        // 立刻同步，不等 React 的 effect
+      battleRef.current = next
       setBattle(next)
-      // 每一拍都寫回。切分頁是隨時可能發生的，沒有「存檔時機」可以挑。
-      // 結束的那一場 saveBattle 會自己清掉，不會殘留。
-      saveBattle(next)
-      timer = window.setTimeout(beat, gap)
-    }
-    timer = window.setTimeout(beat, TICK_MS)
+      if (changed) {
+        saveTurn(h, next)
+        const saved = { ...h }
+        heroRef.current = saved
+        setHero(saved)
+      } else saveBattle(next)
+      if (b.over && !b.expedition && autoRef.current && saveStatus() === 'ready') armRestart(b)
+    }, (auto ? TICK_MS : ACTION_MS) / speed)
     return () => clearTimeout(timer)
-  }, [])
+  }, [running, auto, paused, speed, tick, phase, queueLength, place, persistence, flash])
 
   /**
    * 把隊伍名單變成戰鬥單位。
@@ -320,9 +341,9 @@ export default function Adventure({ tools }: Props) {
    * 夥伴的數值來自各自的等級（存在 roster 裡，會成長），不再是每場
    * 照主角等級臨時捏一個 —— 那樣練誰都一樣，等於沒有養成。
    */
-  const buildParty = (members: string[] = party): Combatant[] =>
+  const buildParty = (members: string[] = party, owner: Hero = heroRef.current): Combatant[] =>
     members.flatMap((id) => {
-      const r = recruitById(hero, id)
+      const r = recruitById(owner, id)
       if (!r) return []
       const c = recruitCombatant(r)
       // AI 龍如果剛好接得到本機工具狀態，給一點風味加成；人形夥伴沒有這層
@@ -347,10 +368,10 @@ export default function Adventure({ tools }: Props) {
    * 不是「必須人數」—— 玩家把上限調到 3 之後，還硬塞 4 個人進去
    * 等於那個設定是假的。人不夠就讓他自己承擔難度，那是他選的。
    */
-  const autoParty = (need: number): string[] => {
-    const want = Math.min(need, cap)
-    const picked = party.slice(0, Math.max(0, want - 1))
-    const rest = (hero.roster ?? [])
+  const autoParty = (need: number, owner: Hero = heroRef.current): string[] => {
+    const want = Math.min(need, partyCapOf(owner))
+    const picked = (owner.party ?? []).slice(0, Math.max(0, want - 1))
+    const rest = (owner.roster ?? [])
       .filter((r) => !picked.includes(r.id))
       .sort((a, b) => b.level - a.level)
     for (const r of rest) {
@@ -379,20 +400,20 @@ export default function Adventure({ tools }: Props) {
     update((h) => { h.party = members })
 
     const b = battleRef.current
-    if (!b || b.over) return
+    if (!b || b.over || b.expedition) return
     // 比對要用同一種東西。members 存的是隊員 id（'knight'、'kimi'），
     // 而 a.art 是圖示名（人形是 'ally-knight'，AI 龍才剛好等於 id）——
     // 所以原本的 members.includes(a.art) 對人形夥伴永遠是 false：
     // 隊伍一動，場上的人形夥伴全部被銷毀重建，血量瞬間回滿、冷卻歸零。
     // 而 AI 龍剛好對得上，所以這個 bug 只有帶人形夥伴時才看得出來。
-    const idOf = (a: Combatant) => (a.art || '').replace(/^ally-/, '')
+    const idOf = (a: Combatant) => a.uid.replace(/^ally-/, '')
     const keep = b.allies.filter((a) => members.includes(idOf(a)))
     const have = new Set(keep.map(idOf))
     b.allies = [...keep, ...buildParty(members.filter((k) => !have.has(k)))]
     const nb = { ...b }
     battleRef.current = nb      // 心跳讀的是 ref，只 setBattle 會被下一拍蓋掉
     setBattle(nb)
-    saveBattle(nb)
+    saveTurn(heroRef.current, nb)
   }
 
   /**
@@ -408,11 +429,15 @@ export default function Adventure({ tools }: Props) {
     cancelRestart()
     battleRef.current = b
     setBattle(b)
-    saveBattle(b)
-    // 場地要另外記一筆。saveBattle 在戰鬥結束時是「刪檔」，
-    // 掛機心跳醒來要開下一場時才問得到「剛剛在哪裡打」。
-    saveArena({ kind: b.kind, placeId: b.placeId })
-    update((h) => { h.zone = zoneId })
+    setAutoRestartCancelled(false)
+    setAutoRestartSeconds(null)
+    const current = heroRef.current
+    const next = { ...current, zone: zoneId, play: { auto: true, speed: 1 as const, autoGuard: false, ...current.play, paused: false } }
+    heroRef.current = next
+    setHero(next)
+    saveTurn(next, b)
+    if (!b.expedition) saveArena({ kind: b.kind, placeId: b.placeId })
+    setTab('trail')
   }
 
   /**
@@ -424,9 +449,10 @@ export default function Adventure({ tools }: Props) {
    */
   const nextBattle = (h: Hero, kind: 'field' | 'dungeon', placeId: string): Battle => {
     const dg = kind === 'dungeon' ? DUNGEONS.find((d) => d.id === placeId) : undefined
-    const need = Math.min(dg?.partySize ?? 0, partyCapOf(heroRef.current))
-    const members = dg && partyRef.current.length + 1 < need ? autoParty(need) : partyRef.current
-    return startBattle(h, kind, placeId, buildParty(members))
+    const need = Math.min(dg?.partySize ?? 0, partyCapOf(h))
+    const team = h.party ?? []
+    const members = dg && team.length + 1 < need ? autoParty(need, h) : team
+    return startBattle(h, kind, placeId, buildParty(members, h))
   }
 
   /**
@@ -478,6 +504,7 @@ export default function Adventure({ tools }: Props) {
    *   手動模式則維持現狀不自動開，避免玩家在尚未準備好或配置未調好的情況下被強制推進下一場。
    */
   useEffect(() => {
+    if (battleRef.current?.expedition || paused || persistence !== 'ready') return
     if (!battleOver || !auto || autoRestartCancelled) {
       // 重新載入或從別的分頁回來時，結束的 Battle 已被 saveBattle 刪掉，
       // 但持久化的倒數仍要接著走，因此「沒有 battleOver」不能直接當作沒意圖。
@@ -517,16 +544,16 @@ export default function Adventure({ tools }: Props) {
     }, 1000)
 
     return () => window.clearInterval(timer)
-  }, [battleOver, auto, autoRestartCancelled])
+  }, [battleOver, auto, autoRestartCancelled, paused, persistence])
 
   /** 打到一半換地方 = 這一場的進度全丟，先問過再說 */
   const confirmLeave = () => {
     const b = battleRef.current
-    return !b || b.over || confirm(t('這一場還沒打完，換地方就得從頭開始。確定要走嗎？'))
+    return !b || b.over || confirm(txt('撤退會結束這一場，已取得的戰利品會保留。確定撤退嗎？', 'Retreat from this fight? You keep loot already earned.'))
   }
 
   const enterZone = (id: string) => {
-    if (!confirmLeave()) return
+    if (!ZONES.some(z => z.id === id && hero.level >= z.minLevel) || !confirmLeave()) return
     launch(startBattle(hero, 'field', id, buildParty()), id)
   }
 
@@ -563,15 +590,16 @@ export default function Adventure({ tools }: Props) {
   const act = (fn: (b: Battle, h: Hero) => boolean | void) => {
     const b = battleRef.current
     const h = heroRef.current
-    if (!b || b.over) return
-    fn(b, h)
+    if (!b || b.over || h.play?.paused || saveStatus() !== 'ready') return
+    if (fn(b, h) === false) return
     const next = { ...b }
     battleRef.current = next
     setBattle(next)
-    saveHero(h)
+    saveTurn(h, next)
+    setHero({ ...h })
   }
   /** 下令：手動模式按技能就等於「這回合我用這招」，按下去整個回合開始結算 */
-  const castSkill = (id: string | null) => act((b) => commitOrder(b, id, b.focus))
+  const castSkill = (id: string | null) => act((b) => commitOrder(b, id, b.focus, heroRef.current))
   const drink = (kind: 'hp' | 'mp') => act((b, h) => drinkPotion(b, h, kind))
   const doGuard = () => act((b) => guard(b))
   const focusOn = (uid: string) => act((b) => setFocus(b, uid))
@@ -583,16 +611,16 @@ export default function Adventure({ tools }: Props) {
    * 會把那個節奏切碎。數字鍵對應技能列的順序（跟畫面上由左到右一致），
    * 這樣不用記快捷鍵表，看畫面就知道按幾。
    *
-   * 只在手動模式、輪到你下令時生效 —— 沉浸自動模式下按鍵沒有意義，
-   * 而且會讓人以為指令被吃掉了。輸入框有焦點時一律不攔。
+   * 自動戰鬥也可以插入指令。輸入框有焦點時一律不攔。
    */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (tab !== 'trail' || e.repeat || e.isComposing || paused || camp || persistence !== 'ready') return
       const el = document.activeElement
-      if (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return
+      if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || (el instanceof HTMLElement && el.isContentEditable))) return
       if (e.ctrlKey || e.altKey || e.metaKey) return
       const b = battleRef.current
-      if (!b || b.over || autoRef.current || b.phase !== 'input') return
+      if (!b || b.over || b.phase !== 'input') return
 
       const k = e.key.toLowerCase()
       // 數字鍵：0 是普攻，1..9 依序對應技能列
@@ -603,12 +631,12 @@ export default function Adventure({ tools }: Props) {
         if (id) { e.preventDefault(); castSkill(id) }
         return
       }
-      if (k === ' ') { e.preventDefault(); castSkill(null); return }
+      if (k === ' ' && el?.tagName !== 'BUTTON') { e.preventDefault(); castSkill(null); return }
       if (k === 'g') { e.preventDefault(); doGuard(); return }
       if (k === 'h') { e.preventDefault(); drink('hp'); return }
       if (k === 'm') { e.preventDefault(); drink('mp'); return }
-      // Tab 換集火目標：只在活著的敵人之間循環
-      if (k === 'tab') {
+      // F 換集火目標，保留 Tab 的原生焦點移動。只在活著的敵人之間循環
+      if (k === 'f') {
         const alive = b.foes.filter((f) => f.hp > 0)
         if (!alive.length) return
         e.preventDefault()
@@ -618,11 +646,9 @@ export default function Adventure({ tools }: Props) {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-    // 這幾個 handler 每次 render 都會重建，但它們讀的是 battleRef / autoRef，
-    // 不是 render 當下的複本 —— 掛一次就永遠是對的。放進相依陣列只會讓
-    // 監聽器每一幀拆掉重綁，按鍵反而可能掉。
+    // Commands read the latest battle from battleRef.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [tab, paused, camp, persistence])
 
   // ── 配點 ──
   const addAttr = (a: typeof ATTRS[number]) => update((h) => {
@@ -736,6 +762,7 @@ export default function Adventure({ tools }: Props) {
    * 手滑點掉一件 +9 主手的體驗，比任何數值調整都傷。
    */
   const doEnhance = (it: Item, protect: boolean, el?: HTMLElement) => {
+    if (it.locked || enhancing) return
     const cost = enhanceCost(it)
     if ((it.plus ?? 0) >= MAX_PLUS) return flash(t('已經強化到頂了'))
     if (hero.gold < cost) return flash(t('金幣不夠，還差 {n}', { n: cost - hero.gold }))
@@ -860,9 +887,10 @@ export default function Adventure({ tools }: Props) {
   const equip = (it: Item) => update((h) => { h.loadouts[h.active].equipped[it.slot] = it.id })
   const unequip = (s: Slot) => update((h) => { delete h.loadouts[h.active].equipped[s] })
   const sell = (it: Item) => update((h) => {
-    h.bag = h.bag.filter((x) => x.id !== it.id)
-    for (const l of h.loadouts) for (const s of SLOTS) if (l.equipped[s] === it.id) delete l.equipped[s]
-    h.gold += Math.max(1, Math.round(itemScore(it) / 4))
+    const item = itemById(h, it.id)
+    if (!item || item.locked || item.unique || h.loadouts.some(l => Object.values(l.equipped).includes(it.id))) return
+    h.bag = h.bag.filter(x => x.id !== item.id)
+    h.gold += Math.max(1, Math.round(itemScore(item) / 4))
   })
 
   /** 一鍵擇優：每個部位換上分數最高的 */
@@ -907,8 +935,6 @@ export default function Adventure({ tools }: Props) {
 
   /** 套用篩選與排序後的背包內容 */
   const bagView = useMemo(() => {
-    const rank: Record<string, number> = { score: 0, ilvl: 1, rarity: 2 }
-    void rank
     return hero.bag
       .filter((it) => fSlot === 'all' || it.slot === fSlot)
       .filter((it) => fRarity === 'all' || it.rarity === fRarity)
@@ -919,17 +945,158 @@ export default function Adventure({ tools }: Props) {
   }, [hero, fSlot, fRarity, fUpgrade, fSort])
 
   const xpNeed = xpForLevel(hero.level)
-  const allSides: Combatant[] = battle ? [battle.hero, ...battle.allies] : []
-
+  const plan = useMemo(() => trainingPlan(hero, trainingLine), [hero, trainingLine])
+  const train = () => {
+    update(h => {
+      const result = trainingPlan(h, trainingLine)
+      const loadout = activeLoadout(h)
+      loadout.attrs = result.attrs
+      loadout.skills = result.skills
+    })
+    flash(txt('已分配點數，下場戰鬥生效。', 'Points assigned for the next battle.'))
+  }
+  const applySave = (fresh: Hero, resumed: Battle | null) => {
+    cancelRestart()
+    heroRef.current = fresh
+    battleRef.current = resumed
+    partyRef.current = fresh.party ?? []
+    setHero(fresh)
+    setBattle(resumed)
+    setPartyState(fresh.party ?? [])
+    setAutoRestartSeconds(null)
+    setAutoRestartCancelled(false)
+    setPulls([])
+    setCursor(undefined)
+    setPendingReset(false)
+    setFSlot('all')
+    setFRarity('all')
+    setFUpgrade(false)
+    setTab('trail')
+  }
+  const reset = () => {
+    try {
+      applySave(resetHero(), null)
+    } catch {
+      flash(txt('重置失敗，請檢查儲存空間。', 'Reset failed. Check storage.'))
+    }
+  }
+  const restore = ({ hero: next, battle: resumed }: Backup) => {
+    if (!replaceSave(next, resumed)) return false
+    applySave(next, resumed)
+    flash(txt('已還原存檔。', 'Save restored.'))
+    return true
+  }
+  const reloadSave = () => {
+    const current = loadHero()
+    const resumed = loadBattle()
+    if (saveStatus() === 'ready') applySave(current, resumed)
+  }
+  const go = (mode: 'trail' | 'field' | 'dungeon', id: string, tier: TrailTier) => {
+    if (battleRef.current || saveStatus() !== 'ready') return
+    if (mode === 'field') return enterZone(id)
+    if (mode === 'dungeon') return enterDungeon(id)
+    if (canExplore(hero, id, tier)) launch(startExpedition(hero, id, buildParty(), tier), id)
+  }
+  const stopRestart = () => {
+    cancelRestart()
+    setAutoRestartCancelled(true)
+    setAutoRestartSeconds(null)
+  }
+  const quit = () => {
+    if (!confirmLeave()) return
+    stopRestart()
+    battleRef.current = null
+    setBattle(null)
+    if (paused) settings({ paused: false })
+    saveBattle(null)
+  }
+  const choose = (choice: CampChoice) => {
+    setNotice(null)
+    act(b => leaveCamp(b, choice))
+  }
+  const tabs = [
+    ['trail', camp ? txt('營地', 'Camp') : battle ? txt('戰鬥', 'Battle') : txt('地圖', 'Map'), 0],
+    ['hero', txt('角色', 'Hero'), attrPts],
+    ['party', txt('隊伍', 'Party'), 0],
+    ['skills', txt('技能', 'Skills'), skillPts],
+    ['gear', txt('裝備', 'Gear'), 0],
+    ['bag', txt('背包', 'Bag'), hero.bag.length],
+    ['shop', txt('商店', 'Shop'), 0],
+    ['gacha', txt('招募', 'Draw'), 0],
+    ['secret', txt('圖鑑', 'Codex'), 0],
+  ] as const
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto bg-app p-3 text-ink2">
-      {notice && (
-        <div className="rounded border border-amber-300 dark:border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-sm text-amber-700 dark:text-amber-200">{notice}</div>
-      )}
-
-      <div className="flex flex-wrap gap-3">
+    <div ref={top} className="ember-game min-h-0 flex-1 overflow-y-auto text-ink2" data-game="ember-trails">
+      <div className="ember-frame">
+        <header className="ember-hud">
+          <div className="ember-brand">
+            <svg width="34" height="36" viewBox="0 0 34 36" fill="none" aria-hidden="true">
+              <path d="M17 1l14 8v18l-14 8-14-8V9z" stroke="currentColor" strokeWidth="2" />
+              <path d="M17 4l3 10 8 4-8 3-3 11-3-11-8-3 8-4z" fill="currentColor" />
+              <path d="M17 14l4 4-4 4-4-4z" fill="#142726" />
+            </svg>
+            <div><h1>{txt('星火遠征', 'Ember Trails')}</h1><small>{en ? 'ADVENTURE' : 'EMBER TRAILS'}</small></div>
+          </div>
+          <button className="ember-profile" onClick={() => setTab('hero')}>
+            <img alt="" src={'/office/rpg/hero/' + (hero.look === 'heroine' ? 'heroine' : 'hero') + '-stand.png'} />
+            <div><b>{t(hero.name)}</b> Lv.{hero.level}
+              <Bar v={hero.xp} max={xpNeed} color="#89e5bc" h={4} />
+              <small>{hero.xp} / {xpNeed} XP</small>
+            </div>
+          </button>
+          <button className="ember-purse" onClick={() => setTab('shop')} aria-label={txt('商店，金幣 ', 'Shop, gold ') + hero.gold}>
+            <i aria-hidden="true" />{hero.gold.toLocaleString(en ? 'en-US' : 'zh-TW')}
+          </button>
+        </header>
+        <nav className="ember-tabs" aria-label={txt('冒險選單', 'Adventure menu')}>
+          {tabs.map(([key, label, count]) => <button key={key} aria-pressed={key === tab} data-tab={key}
+            onClick={() => { setNotice(null); setPendingReset(false); setTab(key) }}>
+            {label}{count > 0 && <small>{key === 'bag' ? '' : '+'}{count}</small>}
+          </button>)}
+        </nav>
+        {notice?.en === en && <div role="status" className="ember-notice">{notice.message}</div>}
+        {persistence !== 'ready' && <div className="ember-warning" role="alert">
+          {persistence === 'corrupt'
+            ? txt('存檔格式異常，已保留原檔並暫停遊戲。請先備份再復原。', 'Save unreadable. The original is preserved. Back up before restoring.')
+            : persistence === 'blocked'
+            ? txt('無法讀取本機存檔，遊戲已暫停。請先檢查儲存權限與可用空間。', 'Cannot read the save. Check storage permissions and free space.')
+            : txt('無法寫入本機存檔，已暫停遊戲。請檢查可用空間。', 'Saving failed. Game paused. Check available storage.')}
+          {persistence === 'unavailable'
+            ? <button onClick={() => saveTurn(heroRef.current, battleRef.current)}>{txt('重試寫入', 'Retry saving')}</button>
+            : <button onClick={reloadSave}>{txt('重新讀取', 'Retry loading')}</button>}
+        </div>}
+        {persistence !== 'ready' && <AdventureSave hero={hero} battle={battle} status={persistence} onRestore={restore} />}
+        {persistence === 'corrupt' && <button className="ember-retreat mb-3" onClick={() => {
+          if (confirm(txt('清除目前無法讀取的存檔並重新開始？請先保留原始資料。', 'Delete this unreadable save and start over? Download the original data first.'))) reset()
+        }}>{txt('清除損壞的存檔並重新開始', 'Erase damaged save and restart')}</button>}
+        {!battle && autoRestartSeconds !== null && <div className="ember-back">
+          <span>{txt('即將自動再戰', 'Repeat battle in')} · {autoRestartSeconds} {txt('秒', 's')}</span>
+          <button className="ember-party" onClick={stopRestart}>{txt('取消自動再戰', 'Cancel repeat')}</button>
+        </div>}
+        {tab !== 'trail' && battle && <button className="ember-back" onClick={() => setTab('trail')}>
+          <span>← {camp ? txt('回到營地', 'Back to camp') : txt('回到戰鬥', 'Back to battle')}</span>
+          <span>{battle.over ? txt('已結算', 'Finished') : paused ? txt('已暫停', 'Paused') : camp ? txt('選擇補給', 'Choose provisions') : auto ? txt('自動戰鬥中', 'Auto battle') : txt('等待指令', 'Awaiting orders')}</span>
+        </button>}
+        {tab === 'trail' && <fieldset disabled={persistence !== 'ready'}>
+          {battle ? <TrailBattle hero={hero} battle={battle} speed={speed} auto={auto} paused={paused} restart={autoRestartSeconds}
+            onAuto={toggleAuto} onPause={() => settings({ paused: !paused })} onSpeed={() => settings({ speed: speed === 1 ? 2 : 1 })}
+            onPotion={() => update(h => { h.autoPotion = h.autoPotion === false })}
+            onGuardMode={() => settings({ autoGuard: !hero.play?.autoGuard })}
+            onQuit={quit} onCancel={stopRestart} onChoice={choose}
+            onOrder={castSkill} onGuard={doGuard} onFocus={focusOn} onDrink={drink} />
+            : <TrailMap hero={hero} cursor={cursor} onSelect={setCursor} onPotion={() => update(h => { h.autoPotion = h.autoPotion === false })} onGo={go} onParty={() => setTab('party')} auto={auto} onAuto={toggleAuto} />}
+        </fieldset>}
+        {tab !== 'trail' && <section className="ember-workspace bg-panel">
+          <h2>{tabs.find(row => row[0] === tab)?.[1]}</h2>
+          {!!battle && !battle.over && ['hero', 'party', 'skills', 'gear', 'bag'].includes(tab) && <p className="mb-3 text-xs text-mute">
+            {battle.expedition
+              ? txt('本次遠征會保留出發時的隊伍與配置。調整將在下次出發生效。', 'This expedition keeps its original party and build. Changes apply on your next departure.')
+              : txt('隊員可以隨時替換。裝備、套裝、寵物和配點將在下次出發生效。', 'Switch party members anytime. Gear, sets, pets and training apply on your next departure.')}
+          </p>}
+          <fieldset disabled={persistence !== 'ready'}>
+          {tab === 'hero' && <div className="ember-hero-grid">
         {/* ── 角色 ── */}
-        <div className="min-w-64 flex-1 rounded border border-line bg-panel p-3">
+        <div className="min-w-0 flex-1 rounded border border-line bg-panel p-3">
           <div className="mb-2 flex items-baseline gap-2">
             <span className="text-sm font-bold">{t(hero.name)}</span>
             <span className="text-xs text-mute">Lv.{hero.level}</span>
@@ -990,257 +1157,34 @@ export default function Adventure({ tools }: Props) {
           </div>
           <div className="mt-2 flex items-center justify-between text-[10px] text-mute3">
             <span>{t('擊殺')} {hero.kills} · {t('陣亡')} {hero.deaths}</span>
-            <button
-              className="rounded px-1.5 py-1.5 hover:bg-elev hover:text-ink3"
-              onClick={() => {
-                if (confirm(t('重置角色與存檔？'))) {
-                  // 重置時必須同步清空元件內的 party 狀態與 partyRef。
-                  // 如果只重置 Hero 與 Battle，上一輪組好的夥伴仍會留在 party state 中，
-                  // 導致重置後新角色一進戰鬥就帶著上一輪滿等的隊友，存檔與畫面狀態脫節。
-                  const fresh = resetHero()
-                  setHero(fresh)
-                  setBattle(null)
-                  setPartyState([])
-                  partyRef.current = []
-                }
-              }}
-            >
-              {t('重置')}
-            </button>
+            <button className="rounded px-2 py-1.5 hover:bg-elev hover:text-ink3" onClick={() => setPendingReset(true)}>{t('重置')}</button>
           </div>
+          {pendingReset && <div className="mt-2 space-y-2 rounded border border-red-400 p-3 text-sm" role="alert">
+            <p>{txt('確定清除角色、夥伴、裝備和遠征紀錄嗎？這個動作無法復原。', 'Erase this hero, party, items and expedition records? This cannot be undone.')}</p>
+            <button className="mr-3 rounded border border-line2 px-3 py-2" onClick={() => setPendingReset(false)}>{txt('取消', 'Cancel')}</button>
+            <button className="rounded bg-red-700 px-3 py-2 text-white" onClick={reset}>{txt('清除存檔', 'Erase save')}</button>
+          </div>}
         </div>
-
-        {/* ── 戰鬥 ── */}
-        <div className="min-w-80 flex-[2] rounded border border-line bg-panel p-3">
-          <div className="mb-2 flex flex-wrap items-center gap-2">
-            <span className="text-xs font-medium tracking-widest text-mute">{t('⚔️ 戰鬥')}</span>
-            <button
-              className={`rounded px-2 py-1 text-xs ${auto ? 'bg-emerald-700 text-white' : 'border border-line2 text-mute'}`}
-              onClick={() => setAuto((v) => !v)}
-            >
-              {auto ? t('沉浸自動') : t('手動操作')}
-            </button>
-            {/* 自動喝藥。預設開 —— 試玩第一場就死在新手草原，
-                身上帶著四瓶生命藥水一口都沒喝。
-                留一個關得掉的地方，是因為彩蛋「苦行者」的條件正是
-                「一口藥水都不喝，通關三次地城」。 */}
-            <button
-              className={`rounded px-2 py-1 text-xs ${hero.autoPotion !== false
-                ? 'bg-emerald-700 text-white' : 'border border-line2 text-mute'}`}
-              title={hero.autoPotion !== false
-                ? t('血量低於 35% 時自動喝生命藥水（喝藥不佔回合）。關掉才拿得到彩蛋「苦行者」')
-                : t('目前不會自動喝藥。彩蛋「苦行者」需要全程不喝藥通關地城')}
-              onClick={() => update((h) => { h.autoPotion = h.autoPotion === false })}
-            >
-              {hero.autoPotion !== false ? t('🧪 自動喝藥') : t('🧪 不喝藥')}
-            </button>
-            {battle && !battle.over && (
-              <button className="rounded border border-line2 px-2 py-0.5 text-xs text-mute hover:bg-elev" onClick={() => setBattle(null)}>
-                {t('撤退')}
+            <div className="ember-train">
+              <span className="ember-kicker">{txt('快速培養', 'QUICK TRAINING')}</span>
+              <h3>{t(lo.name)}</h3>
+              <p>{txt('分配這套配置的剩餘點數，保留已學會的技能與屬性。每 3 點屬性分 1 點給體質。', 'Spend unused points in this set. Keep existing skills and attributes. Every third point goes to vitality.')}</p>
+              <div className="ember-paths">
+                {LINES.map(line => <button key={line} aria-pressed={trainingLine === line} onClick={() => setTrainingLine(line)}>{t(LINE_NAME[line])}</button>)}
+              </div>
+              <dl>
+                <div><dt>{t(ATTR_NAME[plan.primary])}</dt><dd>{stats.attrs[plan.primary]} → {stats.attrs[plan.primary] + plan.points - plan.vital}</dd></div>
+                <div><dt>{t(ATTR_NAME.vit)}</dt><dd>{stats.attrs.vit} → {stats.attrs.vit + plan.vital}</dd></div>
+                <div><dt>{txt('技能點', 'Skill points')}</dt><dd>+{plan.spent}</dd></div>
+              </dl>
+              <button className="ember-cta" onClick={train} disabled={plan.points + plan.spent === 0}>
+                {plan.points + plan.spent === 0 ? txt('沒有可分配的點數', 'No points to spend') : txt('套用配點', 'Apply training')}
               </button>
-            )}
-            {battle && (
-              <span className="ml-auto text-[10px] text-mute2">
-                {battle.kind === 'dungeon'
-                  ? t('第 {room}/{rooms} 間', { room: battle.room, rooms: battle.rooms })
-                  : t('野外')} · {t('回合')} {battle.tick}
-              </span>
-            )}
-          </div>
-
-          {!battle && (
-            <div className="py-6 text-center text-xs text-mute2">
-              {autoRestartSeconds === null ? (
-                t('選一個地方出發，或先去配點與換裝')
-              ) : (
-                <span className="inline-flex items-center gap-2">
-                  <span className="text-amber-700 dark:text-amber-300">
-                    {t('{n} 秒後自動開下一場', { n: autoRestartSeconds })}
-                  </span>
-                  <button
-                    className="rounded border border-line2 px-2 py-0.5 text-mute hover:bg-elev"
-                    onClick={() => { setAutoRestartCancelled(true); cancelRestart() }}
-                  >
-                    {t('取消')}
-                  </button>
-                </span>
-              )}
             </div>
-          )}
-
-          {battle && (
-            <>
-              <div className="mb-2">
-                <BattleScene battle={battle} tick={battle.tick} />
-              </div>
-              {/* 我方數值細節：畫面上只有血條，魔力與名字放這裡 */}
-              <div className="mb-2 flex flex-wrap gap-x-4 gap-y-0.5 text-[11px]">
-                {allSides.map((c) => (
-                  <span key={c.uid} className="flex items-center gap-1">
-                    <span style={{ color: tone(c.color) }}>{t(c.name)}</span>
-                    <span className="text-mute2">{c.hp}/{c.hpMax}</span>
-                    {c.mpMax > 0 && <span className="text-sky-700 dark:text-sky-400/80">MP {c.mp}</span>}
-                  </span>
-                ))}
-              </div>
-              {/* ── 敵人列：點一下集火 ── */}
-              <div className="mb-2 flex flex-wrap gap-1.5">
-                {battle.foes.map((f) => {
-                  const focused = battle.focus === f.uid
-                  const charging = (f.charge ?? 0) > 0
-                  return (
-                    <button
-                      key={f.uid}
-                      onClick={() => focusOn(f.uid)}
-                      title={t('點選集火。再點一次取消')}
-                      className={`rounded border px-2 py-1 text-[11px] ${
-                        focused ? 'border-amber-400 bg-amber-100 dark:bg-amber-400/15 text-amber-700 dark:text-amber-200'
-                          : 'border-line2 text-mute hover:bg-elev'
-                      }`}
-                    >
-                      {focused && '🎯 '}
-                      {f.elite && <span className="text-amber-700 dark:text-amber-300">★</span>}
-                      {t(f.name)}
-                      <span className="ml-1 text-mute2">{f.hp}/{f.hpMax}</span>
-                      {charging && <span className="ml-1 animate-pulse text-red-700 dark:text-red-400">{t('蓄力中！')}</span>}
-                    </button>
-                  )
-                })}
-              </div>
-
-              {/* ── 操作列：回合制下令 ── */}
-              {!auto && (
-                <div className="mb-1 text-[11px]">
-                  {battle.phase === 'input'
-                    ? <span className="text-emerald-700 dark:text-emerald-400">{t('▶ 輪到你了，選一個行動')}</span>
-                    : <span className="text-mute2">{t('結算中…')}</span>}
-                </div>
-              )}
-              <div className="mb-2 flex flex-wrap items-center gap-1.5" role="group" aria-label={t('戰鬥指令')}>
-                {!auto && (
-                  <button
-                    className="rounded border border-line4 px-2 py-1 text-xs disabled:opacity-60 dark:disabled:opacity-40"
-                    title={t('快捷鍵：空白或 0')}
-                    aria-keyshortcuts="0 Space"
-                    disabled={battle.over || battle.phase !== 'input'}
-                    onClick={() => castSkill(null)}
-                  >
-                    ⚔ {t('普攻')}
-                  </button>
-                )}
-                {battle.hero.skills.map((id, i) => {
-                  const sk = SKILL_BY_ID[id]
-                  const cd = battle.hero.cds[id] ?? 0
-                  const noMp = sk.mpCost > battle.hero.mp
-                  return (
-                    <button
-                      key={id}
-                      title={`${t(sk.desc)}${sk.mpCost ? `  ·  MP ${sk.mpCost}` : ''}${auto ? '' : t('  ·  快捷鍵 {k}', { k: i + 1 })}`}
-                      aria-keyshortcuts={auto ? undefined : String(i + 1)}
-                      className="rounded border px-2 py-1 text-xs disabled:opacity-60 dark:disabled:opacity-40"
-                      style={{ borderColor: tone(LINE_COLOR[sk.line]) }}
-                      disabled={cd > 0 || noMp || battle.over || (!auto && battle.phase !== 'input')}
-                      onClick={() => castSkill(id)}
-                    >
-                      {t(sk.name)}
-                      {cd > 0 && <span className="ml-0.5 text-mute2">{cd}</span>}
-                      {cd === 0 && noMp && <span className="ml-0.5 text-sky-500/70">MP</span>}
-                    </button>
-                  )
-                })}
-
-                <span className="mx-1 h-4 w-px bg-elev2" />
-
-                <button
-                  className={`rounded border px-2 py-1 text-xs disabled:opacity-60 dark:disabled:opacity-40 ${
-                    battle.guarding ? 'border-sky-400 bg-sky-100 dark:bg-sky-400/15 text-sky-700 dark:text-sky-200' : 'border-line3 text-ink3'
-                  }`}
-                  title={t('擋下下一次攻擊的大半傷害。王蓄力時特別有用') + (auto ? '' : t('  ·  快捷鍵 G'))}
-                  aria-keyshortcuts={auto ? undefined : 'g'}
-                  disabled={battle.over || battle.guarding}
-                  onClick={doGuard}
-                >
-                  🛡 {battle.guarding ? t('格擋中') : t('格擋')}
-                </button>
-
-                <button
-                  className="rounded border border-rose-300 dark:border-rose-700/70 px-2 py-1 text-xs text-rose-700 dark:text-rose-200 disabled:opacity-60 dark:disabled:opacity-40"
-                  title={auto ? undefined : t('快捷鍵 H')}
-                  aria-keyshortcuts={auto ? undefined : 'h'}
-                  disabled={battle.over || hero.potions.hp <= 0 || battle.hero.hp >= battle.hero.hpMax}
-                  onClick={() => drink('hp')}
-                >
-                  🧪 {t('生命藥水')} ×{hero.potions.hp}
-                </button>
-                <button
-                  className="rounded border border-sky-300 dark:border-sky-700/70 px-2 py-1 text-xs text-sky-700 dark:text-sky-200 disabled:opacity-60 dark:disabled:opacity-40"
-                  title={auto ? undefined : t('快捷鍵 M')}
-                  aria-keyshortcuts={auto ? undefined : 'm'}
-                  disabled={battle.over || hero.potions.mp <= 0 || battle.hero.mp >= battle.hero.mpMax}
-                  onClick={() => drink('mp')}
-                >
-                  🧪 {t('魔力藥水')} ×{hero.potions.mp}
-                </button>
-              </div>
-
-              {!auto && (
-                <div className="mb-2 text-[10px] text-mute3">
-                  {t('鍵盤：1–9 技能 · 0/空白 普攻 · G 格擋 · H/M 藥水 · Tab 換目標')}
-                </div>
-              )}
-              <div
-                className="max-h-40 overflow-y-auto rounded bg-app p-2 font-mono text-[11px] leading-5"
-                role="log"
-                aria-live="polite"
-                aria-label={t('戰鬥紀錄')}
-              >
-                {[...battle.log].reverse().map((l, i) => (
-                  <div key={i} className={
-                    l.kind === 'crit' ? 'text-amber-700 dark:text-amber-300'
-                      : l.kind === 'loot' ? 'text-emerald-700 dark:text-emerald-400'
-                      : l.kind === 'heal' ? 'text-sky-700 dark:text-sky-300'
-                      : l.kind === 'death' ? 'text-red-700 dark:text-red-400'
-                      : l.kind === 'info' ? 'text-mute'
-                      : 'text-ink3'
-                  }>{l.text}</div>
-                ))}
-              </div>
-              {battle.over && (
-                <div className="mt-2 flex flex-wrap items-center justify-center gap-2 text-xs text-mute">
-                  <span>{battle.result === 'win' ? t('🏆 通關！') : t('💀 全滅')}</span>
-                  {autoRestartSeconds !== null && (
-                    <span className="text-amber-700 dark:text-amber-300">
-                      {t('{n} 秒後自動開下一場', { n: autoRestartSeconds })}
-                    </span>
-                  )}
-                  {autoRestartSeconds !== null && (
-                    <button
-                      className="rounded border border-line2 px-2 py-0.5 text-mute hover:bg-elev"
-                      // 也要跟模組心跳說一聲。只設元件內的旗標的話，
-                      // 按了取消再切去別的分頁，心跳照樣把下一場開下去。
-                      onClick={() => { setAutoRestartCancelled(true); cancelRestart() }}
-                    >
-                      {t('取消')}
-                    </button>
-                  )}
-                  <button
-                    className="rounded border border-line2 px-2 py-0.5 hover:bg-elev"
-                    onClick={() => {
-                      setAutoRestartCancelled(true)
-                      cancelRestart()
-                      setBattle(null)
-                    }}
-                  >
-                    {t('返回')}
-                  </button>
-                </div>
-              )}
-            </>
-          )}
-        </div>
-
+          </div>}
+          {tab === 'party' && <>
         {/* ── 隊伍 ── */}
-        <div className="min-w-56 flex-1 rounded border border-line bg-panel p-3">
+        <div className="min-w-0 flex-1 rounded border border-line bg-panel p-3">
           <div className="mb-2 flex items-center gap-2">
             <span className="text-xs font-medium tracking-widest text-mute">{t('🤝 AI 夥伴')}</span>
             <button
@@ -1255,7 +1199,7 @@ export default function Adventure({ tools }: Props) {
               </button>
             )}
           </div>
-          <div className="flex max-h-64 flex-col gap-1 overflow-y-auto">
+          <div className="ember-members">
             {(hero.roster ?? []).map((r) => {
               const k = ALLY_BY_ID[r.kind]
               if (!k) return null
@@ -1277,6 +1221,7 @@ export default function Adventure({ tools }: Props) {
                   className={`flex items-center gap-1.5 rounded border px-2 py-1 text-left text-xs ${joined ? 'border-emerald-300 dark:border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40' : 'border-line hover:bg-elev'} ${full ? 'opacity-45' : ''}`}
                   onClick={() => setParty((p) => (joined ? p.filter((x) => x !== r.id) : [...p, r.id]))}
                 >
+                  <MemberPortrait kind={r.kind} />
                   {/* 彩蛋夥伴給一個記號。神話色在清單裡跟傳說的金色很接近，
                       光靠顏色分不出「這隻是解鎖來的、不能重複取得」。 */}
                   {k.secret && <span className="flex-none" style={{ color: tone(RARITY_COLOR.mythic) }}>✦</span>}
@@ -1365,56 +1310,7 @@ export default function Adventure({ tools }: Props) {
             </div>
           </div>
         </div>
-      </div>
-
-      {/* ── 出發地點 ── */}
-      <div className="rounded border border-line bg-panel p-3">
-        <div className="mb-2 text-xs font-medium tracking-widest text-mute">{t('🗺️ 出發')}</div>
-        <div className="flex flex-wrap gap-2">
-          {ZONES.map((z) => (
-            <button
-              key={z.id}
-              title={t(z.desc)}
-              className="rounded border border-line2 px-2.5 py-1 text-xs hover:bg-elev disabled:opacity-60 dark:disabled:opacity-40"
-              disabled={hero.level < z.minLevel}
-              onClick={() => enterZone(z.id)}
-            >
-              {t(z.name)} <span className="text-mute2">Lv.{z.minLevel}+</span>
-            </button>
-          ))}
-          <span className="mx-1 w-px bg-elev2" />
-          {DUNGEONS.map((d) => (
-            <button
-              key={d.id}
-              title={`${t(d.desc)}${t('（需要 {n} 人）', { n: d.partySize })}`}
-              className="rounded border border-amber-300 dark:border-amber-700/60 px-2.5 py-1 text-xs text-amber-700 dark:text-amber-200 hover:bg-amber-950/40 disabled:opacity-60 dark:disabled:opacity-40"
-              onClick={() => enterDungeon(d.id)}
-            >
-              🏰 {t(d.name)} <span className="text-amber-700 dark:text-amber-300">Lv.{d.minLevel}+ · {t('{n}人', { n: d.partySize })}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* ── 技能 / 裝備 / 背包 ── */}
-      <div className="rounded border border-line bg-panel p-3">
-        <div className="mb-2 flex gap-2">
-          {([
-            ['skills', t('技能（{n} 點）', { n: skillPts })],
-            ['gear', t('裝備')],
-            ['bag', t('背包（{n}）', { n: hero.bag.length })],
-            ['shop', t('🏪 商店')],
-            ['gacha', t('🎴 抽卡')],
-            ['secret', t('🔮 彩蛋')],
-          ] as const).map(([k, label]) => (
-            <button
-              key={k}
-              className={`rounded px-2.5 py-1 text-xs ${tab === k ? 'bg-ink text-invink' : 'border border-line2 text-mute hover:bg-elev'}`}
-              onClick={() => setTab(k)}
-            >{label}</button>
-          ))}
-        </div>
-
+          </>}
         {tab === 'skills' && (
           <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
             {LINES.map((line) => (
@@ -1535,13 +1431,14 @@ export default function Adventure({ tools }: Props) {
               </button>
             </div>
 
-            <div ref={bagListRef} className="flex max-h-72 flex-col gap-1 overflow-y-auto">
+            <div ref={bagListRef} className="flex max-h-[52vh] flex-col gap-1 overflow-y-auto">
               {hero.bag.length === 0 && <div className="text-xs text-mute2">{t('背包空空的，去打點怪吧')}</div>}
               {hero.bag.length > 0 && bagView.length === 0 && (
                 <div className="text-xs text-mute2">{t('沒有符合篩選條件的裝備')}</div>
               )}
               {bagView.map((it) => {
                 const equipped = Object.values(lo.equipped).includes(it.id)
+                const inUse = hero.loadouts.some(l => Object.values(l.equipped).includes(it.id))
                 const better = !equipped && isUpgrade(hero, it)
                 // 強化結果的色調：減少動態模式下震動與粒子都不出現，
                 // 顏色是那種模式裡唯一看得見結果的線索
@@ -1553,16 +1450,16 @@ export default function Adventure({ tools }: Props) {
                       : 'border-line'
                   : 'border-line'
                 return (
-                  <div key={it.id} data-enh-row className={`flex items-center gap-2 rounded border px-2 py-1 text-xs ${fxTone}`}>
+                  <div key={it.id} data-enh-row className={`flex flex-wrap items-center gap-2 rounded border px-2 py-1 text-xs ${fxTone}`}>
                     <ItemIcon it={it} />
                     <span className="w-12 flex-none text-mute2">{t(SLOT_NAME[it.slot])}</span>
-                    <div className="min-w-0 flex-1 truncate"><ItemLine it={it} dim={equipped} /></div>
+                    <div className="min-w-32 flex-1 truncate"><ItemLine it={it} dim={equipped} /></div>
                     {better && <span className="flex-none text-emerald-700 dark:text-emerald-400" title={t('比目前裝著的好')}>▲</span>}
                     <span className="flex-none text-mute3">{itemScore(it)}</span>
                     <button
                       className="flex-none text-amber-700 dark:text-amber-400/90 hover:text-amber-300 disabled:opacity-50 dark:disabled:opacity-30"
                       disabled={enhancing || !canEnhance(it) || (it.plus ?? 0) >= MAX_PLUS}
-                      title={!canEnhance(it)
+                      title={it.locked ? t('請先解除裝備鎖定') : !canEnhance(it)
                         ? t(CANNOT_ENHANCE_MSG)
                         : t('強化到 +{p}：成功 {s}%，碎裂 {d}%，費用 {g} 金', {
                           p: (it.plus ?? 0) + 1,
@@ -1581,7 +1478,14 @@ export default function Adventure({ tools }: Props) {
                       >🛡️</button>
                     )}
                     {!equipped && <button className="flex-none text-emerald-700 dark:text-emerald-400 hover:text-emerald-300" onClick={() => equip(it)}>{t('裝備')}</button>}
-                    {!equipped && <button className="flex-none text-mute2 hover:text-red-400" onClick={() => sell(it)}>{t('賣')}</button>}
+                    <button disabled={enhancing} className="rounded border border-line2 px-2 py-1 hover:bg-elev"
+                      aria-pressed={!!it.locked} title={txt('鎖定後無法販售或強化', 'Locked items cannot be sold or enhanced')}
+                      onClick={() => update(h => {
+                        const item = itemById(h, it.id)
+                        if (item) item.locked = !item.locked
+                      })}>{it.locked ? txt('已鎖定', 'Locked') : txt('鎖定', 'Lock')}</button>
+                    {!inUse && !it.unique && !it.locked && <button disabled={enhancing} className="flex-none text-mute2 hover:text-red-400" onClick={() => sell(it)}>{t('賣')}</button>}
+                    {!equipped && inUse && <span className="flex-none text-mute2">{txt('其他套裝', 'Other set')}</span>}
                     {equipped && <span className="flex-none text-mute3">{t('使用中')}</span>}
                   </div>
                 )
@@ -1735,6 +1639,9 @@ export default function Adventure({ tools }: Props) {
             </div>
           </>
         )}
+          </fieldset>
+          {tab === 'hero' && persistence === 'ready' && <AdventureSave hero={hero} battle={battle} status={persistence} onRestore={restore} />}
+        </section>}
       </div>
     </div>
   )

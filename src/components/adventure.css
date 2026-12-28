@@ -1,0 +1,344 @@
+/* Keep the map, menu and turn controls readable in any host theme or split pane. */
+.ember-game {
+  --sea: #0c1c20;
+  --board: #14292d;
+  --tile: #20393c;
+  --line: #345054;
+  --paper: #f6f6e8;
+  --soft: #b3c9c8;
+  --green: #93e4be;
+  --gold: #ffd079;
+  container: game / inline-size;
+  scrollbar-gutter: stable;
+  background: radial-gradient(ellipse at top left, #1a3b39 0, transparent 60%), var(--sea);
+  font-variant-numeric: tabular-nums;
+}
+.ember-frame {
+  max-width: 1392px;
+  margin: 0 auto;
+  padding: 0 clamp(12px, 2.5cqw, 38px) 14px;
+  font-size: 14px;
+  color: var(--paper);
+}
+.ember-frame fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
+.ember-frame button { transition: color .15s, border-color .15s, background-color .15s, box-shadow .15s; }
+.ember-frame button:focus-visible { outline: 3px solid #67dcf6; outline-offset: 2px; z-index: 2; }
+.ember-frame button:disabled { cursor: not-allowed; }
+.ember-frame > fieldset button:disabled, .ember-train button:disabled { opacity: .55; filter: saturate(.45); }
+.ember-hud, .ember-brand, .ember-profile, .ember-purse, .ember-tabs, .ember-tier,
+.ember-tags, .ember-mission, .ember-launch-row, .ember-recap, .ember-goals,
+.ember-party-art, .ember-atlas-title, .ember-complete, .ember-enemies, .ember-orders,
+.ember-fighthead, .ember-back { display: flex; align-items: center; }
+.ember-brand { gap: 12px; color: var(--gold); margin-right: auto; }
+.ember-brand h1 { font-size: 21px; letter-spacing: .08em; font-weight: 800; color: var(--paper); line-height: 1.15; }
+.ember-brand small { font-weight: 700; font-size: 10px; letter-spacing: .25em; }
+.ember-hud { padding: 10px 2px; gap: 24px; }
+.ember-profile { gap: 12px; text-align: left; line-height: 1.4; font-size: 13px; color: var(--soft); }
+.ember-profile > div { min-width: 140px; }
+.ember-profile .bg-app { background-color: var(--line); margin: 4px 0; }
+.ember-profile b { color: var(--paper); }
+.ember-profile small { display: block; font-size: 11px; }
+.ember-profile img { height: 44px; image-rendering: pixelated; }
+.ember-purse { gap: 8px; color: var(--gold); font-weight: 800; font-size: 16px; padding: 6px 12px; border-radius: 6px; background: #ffffff09; }
+.ember-purse i { width: 21px; height: 21px; background: url(/office/rpg/icons/icon-coin.png) center/contain no-repeat; image-rendering: pixelated; }
+.ember-purse:hover { background-color: var(--tile); }
+.ember-tabs { gap: 5px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+.ember-tabs button {
+  position: relative;
+  font-weight: 600;
+  padding: 9px clamp(10px, 1.6cqw, 28px) 12px;
+  color: var(--soft);
+  white-space: nowrap;
+}
+.ember-tabs button small { color: var(--green); margin-left: 6px; font-weight: 500; }
+.ember-tabs button:hover { background: #ffffff0d; color: var(--paper); }
+.ember-tabs button[aria-pressed=true] { color: var(--gold); }
+.ember-tabs button[aria-pressed=true]::after {
+  content: ''; position: absolute; height: 3px; bottom: -1px; left: 6px; right: 6px; background: var(--gold);
+}
+.ember-layout { display: grid; grid-template-columns: minmax(0, 1fr) clamp(308px, 30cqw, 390px); align-items: start; gap: 18px; }
+.ember-main, .ember-atlas { min-width: 0; border: 1px solid var(--line); background: var(--board); border-radius: 14px; box-shadow: 0 12px 40px #0002; }
+.ember-panorama, .ember-scene {
+  position: relative;
+  isolation: isolate;
+  border-radius: 13px 13px 0 0;
+  overflow: hidden;
+  background: #0d151b;
+}
+.ember-panorama { aspect-ratio: 2.12; min-height: 275px; max-height: 42dvh; width: 100%; }
+.ember-land { position: absolute; width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
+.is-heroic .ember-land { filter: hue-rotate(-24deg) saturate(1.24); }
+.ember-panorama::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(125deg,#031524db 1%,#0b22304d 41%,transparent 66%),
+    linear-gradient(0deg, #091c25aa, transparent 16%);
+}
+.ember-place { position: absolute; z-index: 2; left: 5%; top: 8%; max-width: 89%; text-shadow: 0 2px 3px #13222b; }
+.ember-kicker { color: var(--gold); font-size: 12px; letter-spacing: .14em; font-weight: 750; }
+.ember-place h2 { color: white; font-size: clamp(26px,3.25cqw,46px); font-weight: 850; line-height: 1.22; margin: 4px 0; letter-spacing: .05em; }
+.ember-place p { line-height: 1.5; font-size: clamp(13px,1.2cqw,16px); color: #fff; font-weight: 550; max-width: 45ch; }
+.ember-tags { gap: 7px; margin-top: 12px; font-size: 12px; flex-wrap: wrap; }
+.ember-tags span { padding: 3px 10px; background: #0c1e2fbd; color: #fff6da; border: 1px solid #fff5; border-radius: 4px; }
+.ember-scene-actors { position: absolute; inset: 0; z-index: 1; image-rendering: pixelated; }
+.ember-scene-actors > *, .ember-party-art > * { filter: drop-shadow(0 5px 0 #0816174f); }
+.ember-party-art { position: absolute; left: 7%; bottom: 12%; height: 30%; width: 36%; justify-content: flex-end; align-items: flex-end; }
+.ember-avatar { height: 100%; max-width: 34%; object-fit: contain; object-position: 50% bottom; flex: none; }
+.ember-dragon { display: inline-block; width: 42px; height: 42px; flex: none; background-size: 400% 300%; background-position: left top; image-rendering: pixelated; }
+.ember-recruit { width: 38px; height: 42px; object-fit: contain; image-rendering: pixelated; }
+.ember-party-art .ember-recruit, .ember-party-art .ember-dragon {
+  width: auto; height: 77%; aspect-ratio: 1; background-position: 0 50%; object-position: center bottom;
+  margin-left: -10%; flex-shrink: 0;
+}
+.ember-party-art > :nth-last-child(n+3) { height: 62%; }
+.ember-party-art > :nth-last-child(n+4) { height: 52%; }
+.ember-foe { position: absolute; bottom: 14%; right: 25%; height: 23%; width: 15%; object-fit: contain; object-position: bottom; animation: ember-hover 2.8s ease-in-out infinite; }
+.ember-foe.small { height: 17%; width: 11%; bottom: 20%; right: 12%; animation-delay: -1.25s; }
+.ember-flag { position: absolute; height: 36%; right: 3%; bottom: 23%; }
+.ember-particles i {
+  width: 4px; height: 4px; position: absolute; background: #fffdd7; box-shadow: 0 0 10px 3px #ffe897bf;
+  animation: ember-float 6s linear infinite; z-index: 1; pointer-events: none;
+}
+@keyframes ember-hover { 50% { transform: translateY(-4px); } }
+@keyframes ember-float { 0%,100% { opacity: 0; } 35%,65% { opacity: .8; } 100% { transform: translate(14px,-85px); } }
+.ember-launch, .ember-commands, .ember-camp, .ember-complete { padding: 18px clamp(14px, 2cqw, 28px); }
+.ember-mission, .ember-recap, .ember-launch-row { gap: 14px; flex-wrap: wrap; }
+.ember-mission strong { font-size: 16px; }
+.ember-mission .ember-stars { margin-left: auto; }
+.ember-mission .ember-stars svg { width: 22px; height: 22px; }
+.ember-tier, .ember-modes { background: var(--sea); border-radius: 7px; padding: 4px; gap: 4px; }
+.ember-modes { display: grid; grid-template-columns: 1.16fr 1fr 1fr; }
+.ember-tier button, .ember-modes button { padding: 5px 14px; font-weight: 600; color: var(--soft); border-radius: 4px; font-size: 13px; }
+.ember-modes button { padding: 6px 3px; }
+.ember-tier button:hover:enabled, .ember-modes button:hover, .ember-tier button[aria-pressed=true], .ember-modes button[aria-pressed=true] { color: var(--green); background-color: #234642; }
+.ember-launch p, .ember-camp p, .ember-complete p { color: var(--soft); margin: 10px 0; line-height: 1.6; }
+.ember-launch > small, .ember-commands > small { font-size: 12px; display: block; color: var(--soft); margin-top: 12px; }
+.ember-goals { gap: 10px 22px; font-size: 13px; color: #d3dddb; flex-wrap: wrap; }
+.ember-goals .earned, .ember-stars .earned { color: var(--gold); }
+.ember-stars { display: inline-flex; color: #668383; gap: 1px; }
+.ember-launch-row { margin-top: 18px; gap: 9px; }
+.ember-party, .ember-orders button, .ember-switches button, .ember-paths button, .ember-retreat, .ember-warning button {
+  border: 1px solid #456566; background: var(--tile); color: var(--paper); border-radius: 7px; padding: 9px 15px; font-weight: 600;
+}
+.ember-party:hover, .ember-switches button:hover, .ember-orders button:hover:enabled, .ember-paths button:hover {
+  border-color: var(--green);
+}
+.ember-switches button[aria-pressed=true], .ember-party[aria-pressed=true], .ember-paths button[aria-pressed=true] {
+  color: var(--green); background: #21443e; border-color: #4b8974;
+}
+.ember-cta {
+  margin-left: auto; background: linear-gradient(#ffdb88,#ffc363); border: 1px solid #ffe19d;
+  color: #34230d; font-size: 16px; letter-spacing: .025em; font-weight: 800;
+  border-radius: 8px; padding: 10px 25px; box-shadow: 0 3px #b87435;
+}
+.ember-cta span { padding-left: 10px; }
+.ember-cta:enabled:hover { background: #ffe69c; box-shadow: 0 3px #b87435,0 0 20px #ffbf5229; }
+.ember-cta:enabled:active { box-shadow: none; transform: translateY(2px); }
+.ember-recap { padding: 14px 22px; border-top: 1px solid var(--line); color: var(--soft); font-size: 13px; gap: 8px 14px; }
+.ember-recap strong { color: var(--paper); }
+.ember-recap > :last-child { margin-left: auto; }
+.ember-atlas { padding: 17px; }
+.ember-atlas-title { justify-content: space-between; gap: 12px; margin: 0 0 14px; }
+.ember-atlas h2, .ember-camp h2 { font-weight: 750; font-size: 17px; }
+.ember-camp header { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
+.ember-camp header .ember-retreat { width: auto; padding: 5px 14px; margin: 0; white-space: nowrap; }
+.ember-atlas-title > span { font-weight: bold; font-size: 14px; color: var(--gold); }
+.ember-routes { display: grid; margin-top: 12px; position: relative; gap: 5px; }
+.ember-routes button {
+  display: flex; align-items: center; text-align: left; padding: 6px 8px;
+  gap: 10px; border: 1px solid transparent; position: relative; border-radius: 8px;
+}
+.ember-routes button + button::before {
+  content: ''; height: calc(100% - 23px); width: 1px; background: #4a6669; position: absolute;
+  left: 21px; bottom: calc(50% + 17px);
+}
+.ember-routes button:hover { background: #223d40; }
+.ember-routes button[aria-pressed=true] { background: #22443e; border-color: #589f81; color: var(--green); }
+.ember-routes button.is-locked:not([aria-pressed=true]) { color: var(--soft); }
+.ember-routes button.is-locked:not([aria-pressed=true]) img { opacity: .76; }
+.ember-routes img { width: 62px; height: 39px; object-fit: cover; border-radius: 5px; image-rendering: pixelated; }
+.ember-route-name { flex: 1; font-weight: 600; font-size: 14px; }
+.ember-route-name small { margin-top: 2px; display: block; font-size: 12px; color: var(--soft); font-weight: 400; }
+.ember-node { display: grid; place-items: center; font: 600 12px/1 ui-monospace, monospace; border: 1px solid #486769; background: var(--sea); border-radius: 50%; width: 27px; height: 27px; color: var(--soft); }
+.ember-routes button[aria-pressed=true] .ember-node { color: #10302a; border-color: var(--green); background: var(--green); }
+.ember-routes svg[role=img] { margin-right: 8px; color: #95b2b4; }
+.ember-scene { container-type: inline-size; }
+.ember-scene canvas { border: none; border-radius: 0; width: 100%; aspect-ratio: 16/9; height: auto; max-height: clamp(37cqw,39dvh,500px); }
+.ember-fighthead { position: absolute; inset: 0 0 auto; justify-content: space-between; background: linear-gradient(#07131eed, transparent); padding: 12px 18px 25px; color: white; text-shadow: 0 1px 2px #000; }
+.ember-signal { position: absolute; left: 50%; top: 17%; transform: translateX(-50%); padding: 6px 12px; border: 1px solid #fff5; border-radius: 6px; color: #fff; background: #102728db; white-space: nowrap; font-weight: 600; }
+.ember-signal.threat { background: #811e17ea; }
+.ember-end { position: absolute; inset: 0; display: grid; justify-items: center; align-content: center; gap: 9px; background: #05121bb5; text-shadow: 0 2px 4px #000; }
+.ember-end h2 { font-size: clamp(22px,3cqw,42px); font-weight: 820; letter-spacing: .08em; color: var(--gold); }
+.ember-end .ember-stars svg { width: 29px; height: 29px; }
+.ember-complete { gap: 10px; flex-wrap: wrap; }
+.ember-camp > div { display: grid; grid-template-columns: repeat(3,1fr); gap: 12px; }
+.ember-camp > div button { display: flex; flex-direction: column; gap: 7px; align-items: start; text-align: left; padding: 13px 14px; border-radius: 9px; border: 1px solid #456566; background: var(--tile); }
+.ember-camp > div button:hover { border-color: var(--gold); background: #2d4647; }
+.ember-camp > div button img { width: 34px; height: 34px; image-rendering: pixelated; }
+.ember-camp > div button strong { font-size: 15px; color: var(--gold); }
+.ember-camp > div button span { font-size: 13px; color: var(--soft); }
+.ember-enemies, .ember-orders { flex-wrap: wrap; gap: 8px; }
+.ember-enemies button { flex: 1 0 120px; border: 1px solid #506269; padding: 7px 11px; border-radius: 6px; text-align: left; }
+.ember-enemies button:hover, .ember-enemies button[aria-pressed=true] { border-color: var(--gold); color: var(--gold); background: #ffd07912; }
+.ember-enemies small { margin-left: 10px; color: var(--soft); }
+.ember-enemies .ember-gauge i { background: #f18c79; }
+.ember-orders { margin-top: 13px; }
+.ember-orders button { display: flex; align-items: center; gap: 7px; padding: 7px 10px; min-height: 38px; }
+.ember-orders small, .ember-orders kbd { color: var(--soft); font-size: 11px; font-weight: 500; }
+.ember-orders kbd { border-radius: 4px; padding: 0 5px; background: #0e2021; }
+.ember-orders .guard-now { background: #923921; color: white; border-color: #ffaa75; }
+.ember-path { margin-bottom: 18px; display: flex; justify-content: space-between; position: relative; font-size: 12px; color: var(--soft); }
+.ember-path::before { position: absolute; top: 13px; left: 10%; right: 10%; height: 1px; content: ''; background: #49676b; }
+.ember-path > span { display: grid; justify-items: center; z-index: 1; min-width: 24%; gap: 5px; }
+.ember-path b { display: grid; place-items: center; background: var(--tile); width: 27px; height: 27px; border: 1px solid #456566; border-radius: 50%; }
+.ember-path .active { color: var(--gold); }
+.ember-path .active b { background: var(--gold); border-color: var(--gold); color: var(--sea); }
+.ember-health > div { margin-bottom: 11px; }
+.ember-health > div > div:first-child { display: flex; font-size: 13px; align-items: baseline; justify-content: space-between; flex-wrap: wrap; }
+.ember-health span { font-size: 12px; color: var(--soft); }
+.ember-gauge { background: var(--sea); margin-top: 4px; height: 6px; border-radius: 3px; overflow: hidden; }
+.ember-gauge i { background: var(--green); height: 100%; display: block; transition: width .2s; }
+.ember-gauge.mana { height: 3px; }
+.ember-gauge.mana i { background: #78baf5; }
+.ember-health small, .ember-bounty small { color: var(--green); }
+.ember-bounty { padding: 10px 0; display: grid; gap: 3px; border-block: 1px solid var(--line); font-size: 13px; color: var(--soft); }
+.ember-bounty strong { color: var(--gold); }
+.ember-switches {
+  margin-bottom: 13px; display: grid; gap: 6px;
+  grid-template-columns: minmax(0,1.6fr) .75fr 1fr 1.5fr 1.5fr 1fr;
+}
+.ember-switches button { padding: 7px 3px; font-size: 13px; }
+.ember-switches .ember-retreat { margin: 0; color: #ffb6a6; background: transparent; }
+.ember-log { max-height: 168px; overflow-y: auto; font-size: 12px; line-height: 1.75; margin-top: 14px; color: var(--soft); overflow-wrap: anywhere; }
+.ember-log [data-kind=heal] { color: var(--green); }
+.ember-log [data-kind=hurt], .ember-log [data-kind=death] { color: #ffae9f; }
+.ember-log [data-kind=loot], .ember-log [data-kind=crit] { color: var(--gold); }
+.ember-retreat { width: 100%; font-size: 13px; color: #ffb6a6; margin-top: 13px; background: transparent; }
+.ember-retreat:hover { background: #77362d; color: white; }
+.ember-notice, .ember-warning, .ember-back { margin-bottom: 12px; border-radius: 7px; border: 1px solid #4b8974; color: var(--green); background: #193c37; padding: 9px 14px; }
+.ember-notice { position: sticky; top: 8px; z-index: 4; box-shadow: 0 5px 12px #05121455; }
+.ember-warning { background: #492b26; color: #ffe9d7; border-color: #a06452; }
+.ember-warning button { margin-left: 8px; }
+.ember-back { width: 100%; justify-content: space-between; }
+.ember-workspace {
+  --c-app: 232 241 235;
+  --c-panel: 246 250 247;
+  --c-elev: 224 237 230;
+  --c-line: 205 219 215;
+  --c-line2: 164 186 179;
+  --c-ink: 17 65 59;
+  --c-ink2: 23 44 47;
+  --c-ink3: 29 63 61;
+}
+.dark .ember-workspace {
+  --c-app: 11 28 32;
+  --c-panel: 20 41 45;
+  --c-elev: 30 54 55;
+  --c-line: 52 80 84;
+  --c-line2: 74 105 105;
+  --c-ink: 147 228 190;
+  --c-ink2: 246 246 232;
+  --c-ink3: 219 233 229;
+  --c-mute3: 160 184 182;
+}
+.ember-workspace { border-radius: 12px; padding: clamp(12px,2cqw,24px); color: rgb(var(--c-ink2)); }
+.ember-workspace h2 { font-size: 20px; font-weight: 700; margin-bottom: 14px; }
+.ember-workspace :is([class*="text-[10px]"],[class*="text-[11px]"]) { font-size: 12px; line-height: 1.5; }
+.ember-workspace button { min-height: 30px; }
+.ember-workspace .rounded { border-radius: 7px; }
+.ember-workspace button:disabled { opacity: .55; }
+.ember-hero-grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 18px; }
+.ember-hero-grid > :first-child { padding: 20px; }
+.ember-save { padding: 14px 16px; font-size: 13px; color: var(--soft); background: var(--board); border: 1px solid var(--line); border-radius: 8px; margin-block: 14px; }
+.ember-save h3 { color: var(--paper); font-weight: 700; font-size: 15px; }
+.ember-save p { margin: 6px 0 10px; }
+.ember-save-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; }
+.ember-save-actions button { color: var(--green); border: 1px solid #49736c; border-radius: 6px; background: #1b3d3c; padding: 7px 13px; }
+.ember-save-actions button:hover:enabled { border-color: var(--green); }
+.ember-save-preview { padding-top: 14px; margin-top: 14px; border-top: 1px solid var(--line); }
+.ember-save-preview strong, .ember-save p[role=alert], .ember-tip { color: var(--gold); }
+.ember-members { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,295px),1fr)); gap: 8px; max-height: 45vh; overflow-y: auto; padding: 3px; }
+.ember-members button { min-height: 58px; }
+.ember-train { padding: clamp(16px,2cqw,26px); background: var(--board); color: var(--paper); border-radius: 9px; }
+.ember-train h3 { font-size: 23px; margin: 6px 0; font-weight: bold; }
+.ember-train p { color: var(--soft); }
+.ember-paths { display: grid; grid-template-columns: repeat(4,1fr); margin-top: 18px; gap: 6px; }
+.ember-paths button { padding: 9px 2px; font-size: 13px; }
+.ember-train dl { margin: 10px 0 22px; }
+.ember-train dl div { padding: 11px 0; display: flex; justify-content: space-between; border-bottom: 1px solid var(--line); }
+.ember-train dd { color: var(--green); }
+.ember-train .ember-cta { width: 100%; }
+@media (max-height: 799px) {
+  .ember-hud { padding-block: 6px; }
+  .ember-tabs { margin-bottom: 9px; }
+  .ember-tabs button { padding-block: 7px; }
+  .ember-atlas { padding-block: 12px; }
+  .ember-routes { gap: 3px; margin-top: 8px; }
+  .ember-routes button { padding-block: 4px; }
+  .ember-routes img { height: 34px; }
+  .ember-launch, .ember-camp, .ember-commands { padding-block: 13px; }
+  .ember-launch p, .ember-camp p { margin-block: 6px; }
+  .ember-launch-row { margin-top: 12px; }
+  .ember-launch > small { margin-top: 9px; }
+}
+@container game (width < 1050px) {
+  .ember-layout { gap: 12px; grid-template-columns: minmax(0,1fr) 300px; }
+  .ember-atlas { padding: 12px; }
+  .ember-routes button { gap: 7px; padding-block: 5px; }
+  .ember-routes img { width: 49px; height: 36px; }
+  .ember-tabs button { padding-inline: 10px; }
+  .ember-launch { padding: 15px; }
+  .ember-launch-row .ember-party { padding-inline: 10px; font-size: 13px; }
+  .ember-cta { padding-inline: 16px; font-size: 15px; }
+  .ember-camp > div { gap: 8px; }
+  .ember-camp > div button { padding: 10px; }
+}
+@container game (830px <= width < 1010px) {
+  .ember-switches { grid-template-columns: 1.25fr 1.25fr 1fr; }
+}
+@container game (width < 830px) {
+  .ember-layout, .ember-hero-grid { grid-template-columns: minmax(0,1fr); }
+  .ember-routes { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .ember-routes button + button::before { content: none; }
+  .ember-panorama { aspect-ratio: 1.9; }
+  .ember-tabs { flex-wrap: wrap; margin-bottom: 12px; gap: 3px; }
+  .ember-tabs button { font-size: 13px; padding: 8px; }
+  .ember-launch-row { gap: 7px; }
+  .ember-fighthead { font-size: 12px; }
+}
+@container game (width < 600px) {
+  .ember-frame { padding-inline: 9px; }
+  .ember-hud { gap: 9px; }
+  .ember-brand { gap: 6px; }
+  .ember-brand svg { width: 24px; }
+  .ember-brand h1 { font-size: 16px; }
+  .ember-brand small { font-size: 9px; letter-spacing: .12em; }
+  .ember-profile > div { min-width: 78px; font-size: 12px; }
+  .ember-profile img, .ember-profile b { display: none; }
+  .ember-purse { font-size: 13px; gap: 4px; padding: 7px; }
+  .ember-routes { grid-template-columns: 1fr; }
+  .ember-tabs button { padding: 7px 9px; }
+  .ember-panorama { min-height: 270px; }
+  .ember-place { top: 6%; max-width: 92%; }
+  .ember-place p { font-size: 12px; }
+  .ember-tags { margin-top: 6px; }
+  .ember-flag { height: 27%; }
+  .ember-party-art { height: 24%; }
+  .ember-mission { gap: 8px; }
+  .ember-mission strong { font-size: 14px; }
+  .ember-goals { gap: 5px 13px; }
+  .ember-launch-row button { flex: 1; }
+  .ember-launch-row .ember-cta { flex-basis: 100%; margin-top: 4px; }
+  .ember-recap > :last-child { margin-left: 0; }
+  .ember-camp > div { grid-template-columns: 1fr; }
+  .ember-camp > div button { display: grid; grid-template-columns: 36px 1fr; gap: 4px 10px; }
+  .ember-camp > div button img { grid-row: span 2; }
+  .ember-fighthead { padding: 6px 9px 12px; }
+  .ember-signal { font-size: 12px; }
+  .ember-switches { grid-template-columns: 1.25fr 1.25fr 1fr; }
+
+  .ember-workspace .flex:not(.flex-col) { flex-wrap: wrap; }
+  .ember-workspace .grid { grid-template-columns: minmax(0,1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ember-frame *, .ember-frame *::before, .ember-frame *::after { animation: none !important; transition: none !important; }
+}

@@ -26,7 +26,7 @@ export const PLUS_STEP = 0.09
  *
  * 擋在 enhance() 裡而不是只在介面上藏按鈕：介面會改，規則不該靠介面守。
  */
-export const canEnhance = (it: Item): boolean => !it.unique
+export const canEnhance = (it: Item): boolean => !it.unique && !it.locked
 export const CANNOT_ENHANCE_MSG = '神話裝備會自己跟著等級成長，不需要也不能強化'
 
 export interface EnhanceOdds {
@@ -101,6 +101,7 @@ export interface EnhanceResult {
  * 也掛著保護符，反而變成沒有決策。
  */
 export function enhance(h: Hero, it: Item, protect: boolean): EnhanceResult {
+  if (it.locked) return { outcome: 'stay', msg: '請先解除裝備鎖定' }
   if (!canEnhance(it)) return { outcome: 'stay', msg: CANNOT_ENHANCE_MSG }
   const p = it.plus ?? 0
   if (p >= MAX_PLUS) return { outcome: 'stay', msg: '已經強化到頂了' }

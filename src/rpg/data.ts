@@ -10,14 +10,14 @@ import type { AffixKey, Dungeon, Line, Monster, Rarity, Skill, Zone } from './ty
 export const SKILLS: Skill[] = [
   // 近戰：吃力量，站著硬打
   { id: 'slash', name: '斬擊', line: 'melee', kind: 'attack', scale: 'str', req: 0, maxLv: 10, mpCost: 0, cd: 0, power: 1.0, desc: '基礎揮砍，沒有冷卻也不耗魔。' },
-  { id: 'cleave', name: '橫掃', line: 'melee', kind: 'attack', scale: 'str', req: 3, maxLv: 10, mpCost: 6, cd: 3, power: 1.9, desc: '大範圍揮擊，傷害高但要蓄力。' },
-  { id: 'berserk', name: '狂化', line: 'melee', kind: 'buff', scale: 'str', req: 8, maxLv: 5, mpCost: 12, cd: 8, power: 0.5, desc: '短時間內大幅提升攻擊力。' },
+  { id: 'cleave', name: '橫掃', line: 'melee', kind: 'attack', scale: 'str', req: 3, maxLv: 10, mpCost: 6, cd: 3, power: 1.9, desc: '橫掃其他敵人，造成主目標傷害的 45%。' },
+  { id: 'berserk', name: '狂化', line: 'melee', kind: 'buff', scale: 'str', req: 8, maxLv: 5, mpCost: 12, cd: 8, power: 0.5, desc: '接下來 3 次行動的攻擊力提高 35%。' },
   { id: 'execute', name: '處決', line: 'melee', kind: 'attack', scale: 'str', req: 14, maxLv: 8, mpCost: 18, cd: 6, power: 3.2, desc: '對殘血目標造成致命一擊。' },
 
   // 遠程：吃敏捷，穩定輸出與暴擊
   { id: 'shoot', name: '射擊', line: 'ranged', kind: 'attack', scale: 'dex', req: 0, maxLv: 10, mpCost: 0, cd: 0, power: 0.9, desc: '基礎射擊，命中穩定。' },
   { id: 'volley', name: '連射', line: 'ranged', kind: 'attack', scale: 'dex', req: 3, maxLv: 10, mpCost: 5, cd: 2, power: 1.5, desc: '快速連續射擊，冷卻短。' },
-  { id: 'aim', name: '瞄準', line: 'ranged', kind: 'buff', scale: 'dex', req: 8, maxLv: 5, mpCost: 10, cd: 7, power: 0.4, desc: '大幅提高暴擊率。' },
+  { id: 'aim', name: '瞄準', line: 'ranged', kind: 'buff', scale: 'dex', req: 8, maxLv: 5, mpCost: 10, cd: 7, power: 0.4, desc: '接下來 3 次行動的暴擊率提高 35 個百分點。' },
   { id: 'snipe', name: '狙擊', line: 'ranged', kind: 'attack', scale: 'dex', req: 14, maxLv: 8, mpCost: 16, cd: 5, power: 2.8, desc: '一發高傷，必定暴擊。' },
 
   // 魔法：吃智力，爆發但耗魔
