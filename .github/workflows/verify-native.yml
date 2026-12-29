@@ -1,0 +1,49 @@
+name: Manual desktop validation
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: macOS desktop
+    runs-on: macos-15
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Prepare clean dependencies
+        run: |
+          npm ci --ignore-scripts --no-fund --no-audit
+          node node_modules/electron/install.js
+      - name: Build and test the game
+        run: |
+          npm run build
+          npm run test:web -- src/rpg --reporter=dot
+      - name: Check desktop and game on macOS
+        run: |
+          set -euo pipefail
+          test "$(uname -s)" = Darwin
+          python -B -X utf8 scripts/verify-desktop.py | tee "$RUNNER_TEMP/game-result.json"
+          echo '### Native desktop and game' >> "$GITHUB_STEP_SUMMARY"
+          echo "Revision \`$GITHUB_SHA\`" >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~json' >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/game-result.json" >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+      - name: Check isolated connection center when present
+        if: ${{ hashFiles('scripts/check-platform.mjs') != '' }}
+        run: |
+          set -euo pipefail
+          node scripts/check-platform.mjs --desktop | tee "$RUNNER_TEMP/platform-result.json"
+          echo '### Connection center' >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~json' >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/platform-result.json" >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
