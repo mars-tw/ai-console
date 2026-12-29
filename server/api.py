@@ -41,6 +41,7 @@ import urllib.request
 import uuid
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 from pathlib import Path, PurePosixPath
 
 APP_ROOT = Path(__file__).resolve().parent.parent
@@ -6569,7 +6570,7 @@ def _remote_start(token: str = "") -> dict:
         d = _load_remote()
         tok = token or str(d.get("token") or "") or secrets.token_urlsafe(24)
         try:
-            srv = ThreadingHTTPServer((bind, REMOTE_PORT), RemoteHandler)
+            srv = BoundAddressHTTPServer((bind, REMOTE_PORT), RemoteHandler)
         except OSError as e:
             return {"ok": False, "error": f"綁不上 {bind}:{REMOTE_PORT}：{e}"}
         srv.daemon_threads = True
@@ -6681,7 +6682,18 @@ class RemoteHandler(Handler):
         return                        # 不把遙控請求（可能帶 token 的網址）寫進終端
 
 
-class SingleInstanceServer(ThreadingHTTPServer):
+class BoundAddressHTTPServer(ThreadingHTTPServer):
+    """Use the address returned by bind. No handler needs a reverse DNS name."""
+
+    def server_bind(self):
+        # HTTPServer calls getfqdn after bind but before listen. A slow resolver
+        # can leave a bound, unreachable socket for the entire desktop deadline.
+        # TCPServer still owns the normal bind, flags and ephemeral port selection.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
+class SingleInstanceServer(BoundAddressHTTPServer):
     """關掉位址重用。
 
     Windows 的 SO_REUSEADDR 語意跟 Unix 不一樣：兩個行程可以同時綁同一個埠，

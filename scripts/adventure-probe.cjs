@@ -8,6 +8,7 @@ if (!home || !path.isAbsolute(home) || !/^ai-console-check-[\w-]+$/.test(path.ba
     || process.env.HOME !== home || !fs.existsSync(path.join(home, 'profile'))) {
   throw new Error('Missing disposable profile')
 }
+const manifest = require('../package.json')
 const origin = 'http://127.0.0.1:' + (process.env.AI_CONSOLE_PREVIEW === '1' ? 5187 : 5177)
 app.setPath('appData', home)
 app.setPath('userData', path.join(home, 'profile'))
@@ -34,7 +35,9 @@ app.once('browser-window-created', (_, win) => {
         const selected = await window.acSetup.chooseDirectory()
         const canceled = await window.acSetup.chooseDirectory()
         const notify = await window.acNotify.available()
-        return { folderPicker: selected === 'sample-folder' && canceled === null,
+        const health = await (await fetch('/api/health')).json()
+        return { version: health.version, health: health.ok === true && health.service === 'ai-console',
+          folderPicker: selected === 'sample-folder' && canceled === null,
           desktopIpc: typeof notify === 'boolean' && !window.require && !window.process }
       })
       await win.loadURL(origin + '/?view=rpg')
@@ -73,7 +76,7 @@ app.once('browser-window-created', (_, win) => {
         }
         return -1
       })
-      const receipt = { ...ipc, ...progress, electron: process.versions.electron,
+      const receipt = { ...ipc, ...progress, backendIdentity: ipc.health && ipc.version === manifest.version, electron: process.versions.electron,
         hiddenStartup: !win.isVisible(), saveReload: progress.turn > 0 && restoredTurn === progress.turn,
         folderPicker: ipc.folderPicker && pickerAvailable && pickerCount === 2 }
       fs.writeFileSync(path.join(home, 'proof.json'), JSON.stringify(receipt), { flag: 'wx' })

@@ -29,6 +29,25 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+class TestBoundAddress(unittest.TestCase):
+    def test_local_listeners_do_not_block_on_reverse_dns(self):
+        for server in (api.SingleInstanceServer, api.BoundAddressHTTPServer):
+            with self.subTest(server=server.__name__), \
+                 mock.patch.object(socket, 'getfqdn', side_effect=AssertionError('Unexpected reverse DNS')), \
+                 server(('127.0.0.1', 0), api.Handler) as listener:
+                self.assertEqual(listener.server_name, '127.0.0.1')
+                self.assertGreater(listener.server_port, 0)
+                self.assertEqual(listener.server_address, ('127.0.0.1', listener.server_port))
+                self.assertEqual(listener.socket.getsockname(), listener.server_address)
+
+    def test_second_desktop_listener_cannot_take_over(self):
+        self.assertFalse(api.SingleInstanceServer.allow_reuse_address)
+        with api.SingleInstanceServer(('127.0.0.1', 0), api.Handler) as first:
+            with self.assertRaises(OSError):
+                with api.SingleInstanceServer(first.server_address, api.Handler):
+                    self.fail('A second desktop server claimed the same address')
+
+
 class TestRemoteStartPersistence(unittest.TestCase):
     """Restarting an unchanged remote service must preserve its stored bytes."""
 
@@ -40,7 +59,7 @@ class TestRemoteStartPersistence(unittest.TestCase):
              mock.patch.object(api, "_load_remote", return_value=stored), \
              mock.patch.object(api, "_save_remote") as save, \
              mock.patch.object(api, "_remote_status", return_value={}), \
-             mock.patch.object(api, "ThreadingHTTPServer", return_value=server), \
+             mock.patch.object(api, "BoundAddressHTTPServer", return_value=server), \
              mock.patch.object(api.threading, "Thread") as thread, \
              mock.patch.object(api.RemoteHandler, "ALLOWED_ORIGINS", set()):
             result = api._remote_start(token)

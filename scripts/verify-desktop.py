@@ -1,13 +1,14 @@
 """Smoke-test the real desktop entry point in a disposable profile.
 
 Requires npm ci, an installed Electron binary and npm run build. This script
-starts its own loopback backend and never connects to an existing console.
+uses an isolated loopback backend and never connects to an existing console.
 """
 import json
 import os
 from pathlib import Path
 import platform
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -57,52 +58,62 @@ def desktop():
             hidden = dict(startupinfo=opts, creationflags=subprocess.CREATE_NO_WINDOW)
         run = dict(cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL, **hidden)
-        child = subprocess.Popen([sys.executable, '-B', '-X', 'utf8', str(ROOT / 'server/api.py')], **run)
+        # On macOS exercise the same first launch as a user. Keep the desktop
+        # and the backend it spawns in their own process group for cleanup.
+        # On Windows and Linux retain the independent test-owned server.
+        cold = sys.platform == 'darwin'
+        child, desktop_process = None, None
         try:
-            # macOS runners can need more than 30s on a cold Python start.
-            # Keep the application's own identity checks and timeouts intact.
             started = time.monotonic()
-            deadline = started + 90
-            while time.monotonic() < deadline and child.poll() is None:
-                try:
-                    with client.open(f'http://127.0.0.1:{PORT}/api/health', timeout=2) as r:
-                        health = json.loads(r.read(8192))
-                    if health.get('ok') is True and health.get('version') == APP['version']:
-                        break
-                except (OSError, ValueError):
-                    pass
-                time.sleep(.15)
-            else:
-                raise RuntimeError('Isolated local server did not start')
-            if child.poll() is not None:
-                raise RuntimeError('Isolated server exited early')
-            server_ready = round(time.monotonic() - started, 2)
+            if not cold:
+                child = subprocess.Popen([sys.executable, '-B', '-X', 'utf8', str(ROOT / 'server/api.py')], **run)
+                deadline = started + 90
+                while time.monotonic() < deadline and child.poll() is None:
+                    try:
+                        with client.open(f'http://127.0.0.1:{PORT}/api/health', timeout=2) as r:
+                            health = json.loads(r.read(8192))
+                        if health.get('ok') is True and health.get('version') == APP['version']:
+                            break
+                    except (OSError, ValueError):
+                        pass
+                    time.sleep(.15)
+                else:
+                    raise RuntimeError('Isolated local server did not start')
+                if child.poll() is not None:
+                    raise RuntimeError('Isolated server exited early')
             command = [str(exe), str(ROOT / 'scripts/adventure-probe.cjs'),
                        '--disable-background-networking', '--disable-gpu', '--no-first-run']
             if CANDIDATE:
                 command.append('--connectivity')
-            result = subprocess.run(command, timeout=70, **run)
+            desktop_process = subprocess.Popen(command, start_new_session=cold, **run)
+            code = desktop_process.wait(timeout=70)
             path = home / 'proof.json'
-            if result.returncode or not path.is_file():
+            if code or not path.is_file():
                 raise RuntimeError('Desktop startup failed or returned no receipt')
             receipt = json.loads(path.read_bytes())
-            required = ('hiddenStartup', 'desktopIpc', 'folderPicker', 'adventure', 'camp', 'saveReload')
+            required = ('hiddenStartup', 'desktopIpc', 'folderPicker', 'adventure', 'camp', 'saveReload', 'backendIdentity')
             if any(receipt.get(key) is not True for key in required):
                 raise RuntimeError('Desktop checks failed: ' + ', '.join(key for key in required if receipt.get(key) is not True))
             return {'schema': 1, 'platform': sys.platform, 'arch': platform.machine(), 'native': True,
                     'os': platform.mac_ver()[0] or platform.release(), 'version': APP['version'],
                     'python': platform.python_version(), 'node': subprocess.check_output(
                         [shutil.which('node'), '--version'], text=True).strip(), 'runtimeReady': True,
-                    'serverReadySeconds': server_ready, 'desktopVerified': True,
+                    'coldStart': cold, 'desktopVerified': True, 'elapsedSeconds': round(time.monotonic() - started, 2),
                     'pickerMode': 'simulated-dialog-real-ipc', **receipt}
         finally:
-            if child.poll() is None:
-                child.terminate()
+            if cold and desktop_process:
                 try:
-                    child.wait(timeout=6)
-                except subprocess.TimeoutExpired:
-                    child.kill()
-                    child.wait(timeout=6)
+                    os.killpg(desktop_process.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            for proc in (desktop_process, child):
+                if proc and proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=6)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=6)
 
 
 if __name__ == '__main__':

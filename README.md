@@ -20,13 +20,13 @@
 
 ## 下載與開始
 
-**[下載快速安裝包 v1.10.0](https://github.com/mars-tw/ai-console/releases/download/v1.10.0/ai-console-quick-start-v1.10.0.zip)**：解壓縮後雙擊 `快速安裝.cmd`，依提示完成準備；以後雙擊桌面「DevSpace 控制台」或 `快速啟動.cmd`。詳見 [快速開始說明](docs/quick-start.md)。
+**[下載快速安裝包 v1.10.1](https://github.com/mars-tw/ai-console/releases/download/v1.10.1/ai-console-quick-start-v1.10.1.zip)**：解壓縮後雙擊 `快速安裝.cmd`，依提示完成準備；以後雙擊桌面「DevSpace 控制台」或 `快速啟動.cmd`。詳見 [快速開始說明](docs/quick-start.md)。
 
 第一次使用請看 **[完整安裝與執行手冊](docs/install-and-run.md)**：從解壓縮、安裝 DevSpace、設定允許目錄，到在 ChatGPT 對話中使用 MCP，依序操作即可。
 
 ### Windows 一般使用者請下載這個
 
-**[⬇ 下載 Windows 免安裝版 v1.10.0（64 位元）](https://github.com/mars-tw/ai-console/releases/download/v1.10.0/ai-console-win32-x64-v1.10.0.zip)**
+**[⬇ 下載 Windows 免安裝版 v1.10.1（64 位元）](https://github.com/mars-tw/ai-console/releases/download/v1.10.1/ai-console-win32-x64-v1.10.1.zip)**
 
 1. 解壓縮整個 ZIP，再開啟資料夾裡的 `AI控制台.exe`。
 2. 按「接入 AI」，依畫面選擇電腦上的 AI、雲端服務或已有的工具。
@@ -43,7 +43,7 @@ Windows 發行包已包含控制台需要的 Python，不必另裝，也不會�
 <details>
 <summary>開發者：原始碼下載與自行建置</summary>
 
-[下載 v1.10.0 原始碼](https://github.com/mars-tw/ai-console/releases/download/v1.10.0/ai-console-source-v1.10.0.zip)。原始碼 ZIP 不是可直接執行的 Windows 程式；自行建置仍需 Node.js 與 Python，步驟見下方「快速開始」。
+[下載 v1.10.1 原始碼](https://github.com/mars-tw/ai-console/releases/download/v1.10.1/ai-console-source-v1.10.1.zip)。原始碼 ZIP 不是可直接執行的 Windows 程式；自行建置仍需 Node.js 與 Python，步驟見下方「快速開始」。
 
 </details>
 
@@ -56,6 +56,8 @@ Windows 發行包已包含控制台需要的 Python，不必另裝，也不會�
 **v1.9.2** 修正 Windows 正式啟動時，兩秒自檢過早逾時造成服務退出的問題，並補強提前退出辨識及安全診斷。詳見 [v1.9.2 說明](docs/releases/v1.9.2.md)。
 
 **v1.10.0** 新增《星火遠征》，支援 8 區遠征、雙難度、48 顆星章、營地補給、重擊格擋和遊戲備份。詳見 [v1.10.0 說明](docs/releases/v1.10.0.md)。
+
+**v1.10.1** 修正反向 DNS 查詢造成的首次啟動逾時，保留服務身分及連接埠衝突檢查。詳見 [v1.10.1 說明](docs/releases/v1.10.1.md)。
 
 快速安裝與快速啟動會校驗下載包、安裝到使用者目錄、建立捷徑並保留既有 DevSpace 設定。安裝完成與 DevSpace 設定狀態分開呈現，可選擇稍後設定並先開啟控制台。
 
@@ -206,7 +208,7 @@ npm run pack               # 從已提交快照建置 → release/candidates/；
 
 ## ⚔️ 冒險《星火遠征》
 
-打開控制台上方的 **⚔️ 冒險**，或在本機控制台網址後加上 `?view=rpg`。遊戲可以單機遊玩，不需模型、帳號或付費。v1.10.0 的 Windows 下載包已包含這次更新。
+打開控制台上方的 **⚔️ 冒險**，或在本機控制台網址後加上 `?view=rpg`。遊戲可以單機遊玩，不需模型、帳號或付費。v1.10.1 的 Windows 下載包已包含這次更新。
 
 ![星火遠征的地圖、隊伍與路線目標](docs/adventure-map.png)
 
@@ -326,8 +328,8 @@ src/                       # React + TypeScript + Tailwind 前端
 以下 `candidate-xxxx` 請換成打包輸出的實際目錄；此檢查不取代一般機密掃描。
 
 ```bash
-python scripts/audit_release.py release/candidates/candidate-xxxx/AI控制台-win32-x64 --kind windows --version 1.10.0
-python scripts/audit_release.py release/ai-console-source-v1.10.0.zip --kind source --version 1.10.0
+python scripts/audit_release.py release/candidates/candidate-xxxx/AI控制台-win32-x64 --kind windows --version 1.10.1
+python scripts/audit_release.py release/ai-console-source-v1.10.1.zip --kind source --version 1.10.1
 ```
 
 發佈者可加 `--check-local-pairing`，只在記憶體中比對本機配對碼是否誤入成品；一般檢查與測試不會讀取配對設定。
