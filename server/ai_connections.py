@@ -19,6 +19,7 @@ import ssl
 import tempfile
 import threading
 import time
+import unicodedata
 from urllib.parse import urlsplit, urlunsplit
 import uuid
 
@@ -358,7 +359,7 @@ class AIConnections:
         ref = item["apiKeyEnv"]
         has_memory = bool(self._keys.get(item["id"]))
         credential = "memory" if has_memory else ("environment" if ref and self._env.get(ref) else "missing" if ref else "not_set")
-        verified_model = self._verified.get(item["id"], "")
+        verified_model = self._verified.get(item["id"], "") if credential != "missing" else ""
         return {**item, "status": "reply_verified" if verified_model == item["model"] else "saved",
                 "credentialStatus": credential, "verifiedModel": verified_model,
                 "hasKey": credential in ("memory", "environment")}
@@ -405,6 +406,57 @@ class AIConnections:
         except ConnectionError as error:
             return error.result()
 
+    def import_profile(self, payload):
+        """One locked, all-or-nothing append. Never import auth, ids or verification."""
+        try:
+            if (not isinstance(payload, dict) or set(payload) != {'version', 'language', 'connections'}
+                    or type(payload['version']) is not int or payload['version'] != 1
+                    or payload['language'] not in ('zh-TW', 'en') or not isinstance(payload['connections'], list)
+                    or not 1 <= len(payload['connections']) <= MAX_CONNECTIONS):
+                raise _invalid()
+            def name(label):
+                return ' '.join(unicodedata.normalize('NFKC', label).casefold().split())
+            with self._lock:
+                if len(self._connections) + len(payload['connections']) > MAX_CONNECTIONS:
+                    raise _invalid('最多可儲存 50 個連線。')
+                candidate = dict(self._connections)
+                labels = {name(row['label']) for row in candidate.values()}
+                added = []
+                for row in payload['connections']:
+                    if not isinstance(row, dict) or set(row) != {'type', 'label', 'model', 'baseUrl'}:
+                        raise _invalid()
+                    item = self._validate(row, require_model=True)
+                    parsed = urlsplit(item['baseUrl'])
+                    host = parsed.hostname or ''
+                    if (parsed.scheme != 'https' or len(item['baseUrl']) > 2048
+                            or re.search(r'(?:^|\.)(?:localhost|local|lan|internal|intranet|corp|home|home\.arpa|onion|localdomain|invalid)$', host)
+                            or len(host) > 253 or not host or item['id'] in candidate):
+                        raise _invalid()
+                    try:
+                        addr = ipaddress.ip_address(host)
+                    except ValueError:
+                        if re.search(r'(?:^|\.)(?:0x[a-f0-9]+|[0-9]+)$', host):
+                            raise _invalid()
+                    else:
+                        if not addr.is_global or addr.is_multicast or addr.is_reserved or addr.is_loopback:
+                            raise _invalid()
+                    public = ' '.join(item[key] for key in ('label', 'model', 'baseUrl'))
+                    if (any(unicodedata.category(char) in ('Cc', 'Cs') for char in public)
+                            or re.search(r'(?i)\b(?:sk|ghp|github_pat|xox[baprs]|AKIA)[_-][a-z0-9_-]{8,}|\bbearer\s+\S+|-----BEGIN [A-Z ]*PRIVATE KEY|(?:token|password|api[_-]?key)\s*[:=]|eyJ[\w-]+\.[\w-]+\.[\w-]+|[\u202a-\u202e\u2066-\u2069]', public)
+                            or any(secret and secret in public for secret in self._keys.values())):
+                        raise _invalid()
+                    key = name(item['label'])
+                    if key in labels:
+                        raise ConnectionError('name_conflict', '連線名稱已存在。', '請改名後另存，原設定不會被覆蓋。')
+                    labels.add(key)
+                    candidate[item['id']] = item
+                    added.append(item)
+                self._persist(candidate)
+                self._connections = candidate
+                return {'ok': True, 'status': 'imported', 'connections': [self._public(item) for item in added]}
+        except ConnectionError as error:
+            return error.result()
+
     def delete(self, payload):
         try:
             with self._lock:
@@ -429,6 +481,8 @@ class AIConnections:
         return dict(item)
 
     def _request(self, item, key, endpoint, body=None):
+        if self._env.get("AI_CONSOLE_PREVIEW") == "1" and urlsplit(item["baseUrl"]).hostname in ("127.0.0.1", "::1", "localhost"):
+            raise ConnectionError("local_disabled", "此預覽版已停用本機模型。", "請選擇雲端服務。")
         headers = {"Accept": "application/json", "Content-Type": "application/json", "Accept-Encoding": "identity"}
         if key:
             headers["Authorization"] = f"Bearer {key}"
@@ -471,6 +525,11 @@ class AIConnections:
             item = self._validate(payload)
             with self._lock:
                 self._require_original_endpoint(item)
+                if item["id"] in self._connections:
+                    # Discovery is weaker evidence than a reply. Even a failed or
+                    # racing reconfiguration must not leave a previous badge.
+                    self._next_verification_epoch(item["id"])
+                    self._verified.pop(item["id"], None)
                 key = self._key(item, self._transient_key(payload))
             data = self._request(item, key, "/models")
             if not isinstance(data.get("data"), list):

@@ -1,88 +1,142 @@
-// 戰鬥畫面的素材載入與繪製
-//
-// 三種來源湊成一個畫面：
-//   背景  public/office/rpg/bg/*.png       （不透明，鋪滿）
-//   怪物  public/office/rpg/monsters/*.png （側面朝左，站在右半邊）
-//   主角  public/office/rpg/hero/*.png     （四個動作）
-//   隊友  重用辦公室那七隻龍的側面走路格（本來就朝右，正好面向敵人）
-//
-// 素材沒到齊時一律退回色塊，畫面不會開天窗。
-
-import { CELL, FOOT_Y, SHEET_COLS, SKINS } from '@/pixel/sprites'
-import { F } from '@/pixel/sprites'
+// Reuse the same full-resolution sheets as the map. The original sprites
+// remain available when a browser cannot decode a particular WebP.
+import { assetUrl, frameOf, playerArt, unitArt, zoneArt, type Sprite } from './artwork'
+import type { HeroLook, Line } from './types'
 
 export const BG_W = 480
 export const BG_H = 270
 
 const images = new Map<string, HTMLImageElement>()
-const failed = new Set<string>()
 const loading = new Map<string, Promise<void>>()
 
-function load(key: string, url: string) {
-  if (images.has(key) || failed.has(key) || loading.has(key)) return
+function load(key: string, url: string): Promise<void> {
+  if (images.has(key)) return Promise.resolve()
+  const pending = loading.get(key)
+  if (pending) return pending
   const img = new Image()
   const finished = new Promise<void>(resolve => {
     img.onload = () => { images.set(key, img); resolve() }
-    img.onerror = () => { failed.add(key); resolve() }
+    img.onerror = () => resolve()
   })
   loading.set(key, finished)
   void finished.then(() => loading.delete(key))
   img.src = url
+  return finished
 }
 
-const WEAPON_LINES = ['melee', 'ranged', 'magic', 'faith'] as const
-/** 有專屬特效圖的技能。增益類（狂化、瞄準、凝神、庇護）沒有圖，不畫也合理 */
-const FX_IDS = ['slash', 'cleave', 'shoot', 'volley', 'bolt', 'flame',
-                'meteor', 'smite', 'mend', 'execute', 'snipe', 'revive'] as const
+async function sheet(s?: Sprite) {
+  if (s) await load(s.sheet, assetUrl(s.sheet))
+}
 
-/** 一次把戰鬥要用的素材都排進載入佇列（重複呼叫不會重載）*/
-export function loadBattleArt(monsterIds: string[], bgId: string, allyKeys: string[],
-                              petArt?: string | null) {
-  load(`bg:${bgId}`, `/office/rpg/bg/${bgId}.png`)
-  for (const m of monsterIds) load(`mon:${m}`, `/office/rpg/monsters/${m}.png`)
-  // 男女兩組都先載：換性別時不用等圖
-  for (const who of ['hero', 'heroine']) {
-    for (const pose of ['stand', 'attack', 'cast', 'hurt']) {
-      load(`hero:${who}-${pose}`, `/office/rpg/hero/${who}-${pose}.png`)
+const FX_IDS = ['slash','cleave','shoot','volley','bolt','flame','meteor','smite','mend','execute','snipe','revive']
+export async function loadBattleArt(monsters: string[], area: string, allies: string[], pet?: string | null) {
+  const land = zoneArt(area)
+  const entries = new Set([...monsters, ...allies, ...(pet ? [pet] : [])])
+  await Promise.all([
+    sheet(land), sheet(playerArt('hero','melee')), sheet(playerArt('hero','melee',true)),
+    ...[...entries].map(key => sheet(unitArt(key))),
+    ...FX_IDS.map(id => load('fx:' + id, '/office/rpg/fx/fx-' + id + '.png')),
+  ])
+  const fallback = []
+  if (!images.has(land.sheet)) fallback.push(load('fallback:bg', '/office/rpg/bg/bg-meadow.png'))
+  if (!images.has('heroes')) {
+    for (const look of ['hero','heroine']) fallback.push(load(look, '/office/rpg/hero/' + look + '-stand.png'))
+  }
+  for (const key of entries) {
+    const record = unitArt(key)
+    if (!record || images.has(record.sheet)) continue
+    const group = record.sheet === 'dragons' ? 'sprites' : record.sheet === 'pets' ? 'rpg/pets'
+      : record.sheet === 'allies' ? 'rpg/recruits' : 'rpg/monsters'
+    fallback.push(load('legacy:' + key, '/office/' + group + '/' + key + '.png'))
+  }
+  await Promise.all(fallback)
+}
+
+export function drawBackground(ctx: CanvasRenderingContext2D, area: string) {
+  const card = zoneArt(area)
+  const img = images.get(card.sheet)
+  if (img) {
+    const { sx, sy, sw, sh } = frameOf(card, img.width, img.height)
+    ctx.drawImage(img, sx, sy, sw, sh, -12, -8, BG_W + 24, BG_H + 16)
+    return
+  }
+  const bg = images.get('fallback:bg')
+  if (bg) ctx.drawImage(bg,-12,-8,BG_W+24,BG_H+16)
+  else { ctx.fillStyle = '#102131'; ctx.fillRect(-12, -8, BG_W+24, BG_H+16) }
+}
+
+const extent: Record<string, number> = {
+  slime: 57, rat: 62, wolf: 76, goblin: 66, bandit: 74, golem: 87,
+  wraith: 83, drake: 87, revenant: 91, scarab: 67, sandworm: 92, icewisp: 61, yeti: 91,
+  voidling: 66, starseer: 109,
+}
+export function unitHeight(side: string, art: string) {
+  if (side === 'hero') return 88
+  if (side === 'ally') return art.startsWith('ally-') ? 69 : 56
+  if (side === 'pet') return 35
+  return art.startsWith('boss-') ? 111 : extent[art] ?? 65
+}
+
+// The strike atlas uses the transparent space between adjacent weapons.
+// Keep a whole blade, arrow or staff in frame without flashing the next actor.
+// Each seam runs from the top of a row to its bottom in source pixels.
+const seams = [
+  [[0,0], [0,444]],
+  [[539,0], [539,62], [429,144], [428,444]],
+  [[875,0], [875,195], [835,268], [836,444]],
+  [[1395,0], [1395,86], [1366,112], [1342,145], [1336,181], [1310,214], [1310,444]],
+  [[1774,0], [1774,444]],
+]
+const upperRow = [...seams]
+upperRow[3] = [[1395,0], [1395,134], [1310,214], [1310,444]]
+const masks = [upperRow, seams].flatMap(borders =>
+  borders.slice(0,-1).map((left,i) => [...left, ...[...borders[i+1]].reverse()]))
+
+function paintStrike(ctx: CanvasRenderingContext2D, img: HTMLImageElement, cell: number, x: number, y: number, scale: number) {
+  const col = cell % 4
+  const row = cell < 4 ? 0 : 444
+  const factor = scale / 444
+  ctx.translate(x, y)
+  ctx.scale(factor, factor)
+  ctx.translate(-(col + .5) * 443.5, row ? -439 : -425)
+  ctx.beginPath()
+  for (const [px,py] of masks[cell]) ctx.lineTo(px,py)
+  ctx.closePath()
+  ctx.clip()
+  ctx.drawImage(img, 0, -row, 1774, 887)
+}
+
+function paint(ctx: CanvasRenderingContext2D, s: Sprite | undefined, x: number, y: number, scale: number, fallback: string) {
+  const img = s && images.get(s.sheet)
+  if (!s || !img) {
+    const legacy = images.get(fallback)
+    if (legacy) {
+      const w = s?.sheet === 'dragons' ? 48 : legacy.width
+      const h = s?.sheet === 'dragons' ? 48 : legacy.height
+      ctx.drawImage(legacy,0,0,w,h,x-scale*w/h/2,y-scale,scale*w/h,scale)
     }
+    return
   }
-  if (petArt) load(`pet:${petArt}`, `/office/rpg/pets/${petArt}.png`)
-  // 技能特效開場就全部預載。
-  // 原本做成「第一次用到才載」，但載入是非同步的、特效窗口只有 0.75 秒 ——
-  // 結果每個技能的第一次施放永遠看不到特效。12 張小圖，預載成本可以忽略。
-  for (const id of FX_IDS) load(`fx:${id}`, `/office/rpg/fx/fx-${id}.png`)
-
-  for (const w of WEAPON_LINES) load(`wpn:${w}`, `/office/rpg/weapons/weapon-${w}.png`)
-  // 隊友有兩種來源：龍用辦公室那張動作總表切格，人形夥伴是一張獨立的站姿圖。
-  // 用 art 的前綴分辨（人形一律 ally-xxx），比多傳一個型別參數乾淨。
-  for (const k of allyKeys) {
-    if (k.startsWith('ally-')) load(`rec:${k}`, `/office/rpg/recruits/${k}.png`)
-    else load(`ally:${k}`, `/office/sprites/${k}.png`)
-  }
-  return Promise.all(loading.values())
+  const { sx, sy, sw, sh } = frameOf(s, img.width, img.height)
+  const base = s.sheet === 'beasts' ? [.853,.858,.886,.886,.907,.897,.95,.87][s.cell]
+    : s.sheet === 'spirits' ? [.943,.909,.941,.923,.951,.906][s.cell] : .973
+  const width = scale*sw/sh
+  ctx.save()
+  ctx.fillStyle = 'rgba(20,15,34,.28)'
+  ctx.beginPath()
+  ctx.ellipse(x,y-1,scale*.29,scale*.047,0,0,Math.PI*2)
+  ctx.fill()
+  if (s.sheet === 'strike') paintStrike(ctx,img,s.cell,x,y,scale)
+  else ctx.drawImage(img,sx,sy,sw,sh,x-width/2,y-scale*base,width,scale)
+  ctx.restore()
 }
 
-/**
- * 主角每個姿勢裡「手」的位置，相對於腳底中心點。
- * 主角圖是空手畫的，武器另外疊上去，所以換裝備看得出來；
- * 代價就是這張對照表要人工對一次。
- */
-const HAND: Record<string, { x: number; y: number; rot: number }> = {
-  'hero-stand': { x: 9, y: -20, rot: 0.25 },
-  'hero-attack': { x: 20, y: -34, rot: -0.6 },
-  'hero-cast': { x: 17, y: -30, rot: -0.2 },
-  'hero-hurt': { x: -4, y: -22, rot: 0.9 },
+export function drawCharacter(ctx: CanvasRenderingContext2D, side: string, art: string, x: number, y: number,
+  look: HeroLook, line: Line, strike: boolean, height = unitHeight(side,art)) {
+  const sprite = side === 'hero' ? playerArt(look, line, strike && images.has('strike')) : unitArt(art)
+  paint(ctx, sprite, x, y, height, side === 'hero' ? look : 'legacy:' + art)
 }
 
-export const bgImage = (id: string) => images.get(`bg:${id}`)
-export const monImage = (id: string) => images.get(`mon:${id}`)
-export const heroImage = (pose: string) => images.get(`hero:${pose}`)
-export const petImage = (art: string) => images.get(`pet:${art}`)
-
-/**
- * 畫技能特效：疊在目標身上，前段放大衝出來、後段淡出。
- * 素材還沒生好或不存在時什麼都不畫 —— 技能照樣會結算，只是少個花。
- */
 export function drawSkillFx(
   c: CanvasRenderingContext2D, skillId: string, x: number, footY: number, t: number,
   targetH = 44,
@@ -104,103 +158,4 @@ export function drawSkillFx(
   c.globalCompositeOperation = 'lighter'      // 發光疊加，像素風的特效這樣才亮
   c.drawImage(img, Math.round(x - w / 2), Math.round(footY - targetH * 0.55 - h / 2), w, h)
   c.restore()
-}
-
-/** 畫寵物。比主角矮一截，站在隊伍的最外側 */
-export function drawPet(c: CanvasRenderingContext2D, art: string, x: number, footY: number) {
-  const img = petImage(art)
-  // 素材還沒載完、或舊存檔指到已經移除的寵物時，就什麼都不畫。
-  // 原本會補一塊粉紅方塊當佔位 —— 那在開發時有用，但玩家看到的是
-  // 隊伍裡多了一個突兀的色塊，比暫時少一隻寵物難看得多。
-  if (!img) return
-  c.drawImage(img, Math.round(x - img.width / 2), Math.round(footY - img.height))
-}
-
-/**
- * 畫一隻隊友：從辦公室的動作總表裁「側面」那一格。
- * 側面素材朝右，正好面向站在右邊的敵人，所以不用鏡射。
- */
-export function drawAlly(
-  c: CanvasRenderingContext2D, key: string, x: number, footY: number, stepping: boolean, scale = 1,
-) {
-  // 人形夥伴：單張站姿圖，畫法跟主角一樣（腳底對齊）。
-  // 出手的動感由 attackCurve 的位移做，不另外出攻擊圖 —— 一整排隊友
-  // 每人各兩張圖成本太高，而位移本來就是打擊感的主要來源。
-  const rec = images.get(`rec:${key}`)
-  if (rec) {
-    c.drawImage(rec, Math.round(x - (rec.width * scale) / 2), Math.round(footY - rec.height * scale),
-      Math.round(rec.width * scale), Math.round(rec.height * scale))
-    return
-  }
-  const sheet = images.get(`ally:${key}`)
-  const frame = stepping ? F.sideStep : F.sideStand
-  const w = CELL * scale
-  const h = CELL * scale
-  const dx = Math.round(x - w / 2)
-  const dy = Math.round(footY - FOOT_Y * scale)
-  if (!sheet) {
-    c.fillStyle = SKINS[key]?.color ?? '#888'
-    c.fillRect(dx + w * 0.3, dy + h * 0.35, w * 0.4, h * 0.6)
-    return
-  }
-  const sx = (frame % SHEET_COLS) * CELL
-  const sy = Math.floor(frame / SHEET_COLS) * CELL
-  c.drawImage(sheet, sx, sy, CELL, CELL, dx, dy, w, h)
-}
-
-/** 畫一隻怪物（素材沒到就畫灰色剪影，至少看得出位置與大小）*/
-export function drawMonster(
-  c: CanvasRenderingContext2D, id: string, x: number, footY: number, fallbackH = 44,
-) {
-  const img = monImage(id)
-  if (!img) {
-    c.fillStyle = '#6b7280'
-    c.fillRect(Math.round(x - fallbackH * 0.3), Math.round(footY - fallbackH),
-      Math.round(fallbackH * 0.6), fallbackH)
-    return { w: fallbackH * 0.6, h: fallbackH }
-  }
-  c.drawImage(img, Math.round(x - img.width / 2), Math.round(footY - img.height))
-  return { w: img.width, h: img.height }
-}
-
-/**
- * 把裝備中的武器畫進主角手裡。
- * line 是主手武器的技能線（melee/ranged/magic/faith）；沒裝武器就不畫。
- */
-export function drawWeapon(
-  c: CanvasRenderingContext2D, line: string | null, pose: string, x: number, footY: number,
-) {
-  if (!line) return
-  const img = images.get(`wpn:${line}`)
-  const hand = HAND[pose] ?? HAND['hero-stand']
-  if (!img) return
-  c.save()
-  c.translate(Math.round(x + hand.x), Math.round(footY + hand.y))
-  c.rotate(hand.rot)
-  // 以握把（圖的左下角）為支點，武器才會像「握著」而不是浮在旁邊
-  c.drawImage(img, 0, -img.height)
-  c.restore()
-}
-
-/** 這個單位畫出來大概多高（像素）。血條要貼著頭頂，不能用固定高度 */
-export function unitHeight(side: string, art: string, pose = 'hero-stand'): number {
-  if (side === 'foe') return monImage(art)?.height ?? 44
-  if (side === 'hero') return heroImage(pose)?.height ?? 56
-  if (side === 'pet') return petImage(art)?.height ?? 26
-  if (art.startsWith('ally-')) return images.get(`rec:${art}`)?.height ?? 56
-  return 44          // 龍隊友是 48 格切出來的，實際身體約 44
-}
-
-/** 畫主角 */
-export function drawHero(
-  c: CanvasRenderingContext2D, pose: string, x: number, footY: number,
-) {
-  const img = heroImage(pose) ?? heroImage('hero-stand')
-  if (!img) {
-    c.fillStyle = '#e8eef4'
-    c.fillRect(Math.round(x - 10), Math.round(footY - 48), 20, 48)
-    return { w: 20, h: 48 }
-  }
-  c.drawImage(img, Math.round(x - img.width / 2), Math.round(footY - img.height))
-  return { w: img.width, h: img.height }
 }

@@ -1,4 +1,7 @@
 /* eslint-disable react-refresh/only-export-components -- small formatters are covered by focused tests */
+import { useWorkEvidence } from '@/lib/useWorkEvidence'
+import { reconcileHistory } from '@/lib/workState'
+import { isPreview } from '@/lib/preview'
 import { useEffect, useRef, useState } from 'react'
 import { t, useLang } from '@/i18n'
 import { canDispatch, type ReadinessSnapshot } from '@/lib/aiReadiness'
@@ -8,7 +11,6 @@ import type { DevSpaceConversationPreparation } from '@/lib/devspace'
 import type { DispatchRecord } from '@/types/data'
 
 export type ConsoleDispatch = DispatchRecord & {
-  outcome?: 'ok' | 'no_changes' | 'blocked' | 'error' | 'stopped' | null
   issue?: string
   canDiff?: boolean
   cost?: { usd?: number }
@@ -42,6 +44,7 @@ interface ScheduledRecord {
 }
 
 export interface ConsoleProps {
+  focusRecord?: string | null
   onSetup?: () => void
   draft?: string
   onDraftChange?: (value: string) => void
@@ -85,7 +88,7 @@ const button = 'rounded-md border border-line2 px-3 py-2 text-xs hover:bg-elev d
  * converted into a ChatGPT Conversation + DevSpace draft. This component never posts dispatch,
  * batch, retry, follow-up, schedule-run, schedule-save, launch, or terminal-start requests.
  */
-export default function Console({ draft: controlledDraft, onDraftChange, onPrepareConversation }: ConsoleProps) {
+export default function Console({ focusRecord, draft: controlledDraft, onDraftChange, onPrepareConversation }: ConsoleProps) {
   const lang = useLang()
   const [ownDraft, setOwnDraft] = useState('')
   const draft = typeof controlledDraft === 'string' ? controlledDraft : ownDraft
@@ -102,7 +105,19 @@ export default function Console({ draft: controlledDraft, onDraftChange, onPrepa
 
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
-  const [records, setRecords] = useState<ConsoleDispatch[]>([])
+  const [history, setRecords] = useState<ConsoleDispatch[]>([])
+  const [historyRead, setHistoryRead] = useState<'pending' | 'loaded' | 'failed'>('pending')
+  const { snapshot, fresh, refresh } = useWorkEvidence()
+  const records = reconcileHistory(history, snapshot, fresh)
+  const focusElement = useRef<HTMLElement | null>(null)
+  const focused = useRef<string | null>(null)
+  useEffect(() => {
+    if (focusRecord && focusElement.current && focused.current !== focusRecord) {
+      focused.current = focusRecord
+      focusElement.current.focus()
+      focusElement.current.scrollIntoView({ block: 'center' })
+    }
+  }, [history, focusRecord])
   const [schedules, setSchedules] = useState<ScheduledRecord[]>([])
   const [replyTo, setReplyTo] = useState<string | null>(null)
   const [replyText, setReplyText] = useState('')
@@ -115,14 +130,25 @@ export default function Console({ draft: controlledDraft, onDraftChange, onPrepa
   const [diffs, setDiffs] = useState<Record<string, DispatchDiff>>({})
   const mounted = useRef(true)
 
+  const active = useRef<AbortController | null>(null)
   const pull = () => {
-    fetch('/api/dispatches', { cache: 'no-store' })
+    if (document.hidden) return
+    active.current?.abort()
+    const request = new AbortController()
+    active.current = request
+    const { signal } = request
+    fetch('/api/dispatches', { cache: 'no-store', signal })
       .then(response => response.ok ? response.json() : null)
-      .then(data => { if (mounted.current && Array.isArray(data?.dispatches)) setRecords(data.dispatches) })
-      .catch(() => {})
-    fetch('/api/schedules', { cache: 'no-store' })
+      .then(data => {
+        if (signal.aborted || !mounted.current) return
+        if (data?.ok !== true || !Array.isArray(data.dispatches)) throw new Error()
+        setRecords(data.dispatches)
+        setHistoryRead('loaded')
+      })
+      .catch(() => { if (!signal.aborted && mounted.current) setHistoryRead('failed') })
+    fetch('/api/schedules', { cache: 'no-store', signal })
       .then(response => response.ok ? response.json() : null)
-      .then(data => { if (mounted.current && Array.isArray(data?.jobs)) setSchedules(data.jobs) })
+      .then(data => { if (!signal.aborted && mounted.current && Array.isArray(data?.jobs)) setSchedules(data.jobs) })
       .catch(() => {})
   }
 
@@ -130,7 +156,9 @@ export default function Console({ draft: controlledDraft, onDraftChange, onPrepa
     mounted.current = true
     pull()
     const timer = setInterval(pull, 8000)
-    return () => { mounted.current = false; clearInterval(timer) }
+    const visible = () => { if (document.hidden) active.current?.abort(); else pull() }
+    document.addEventListener('visibilitychange', visible)
+    return () => { mounted.current = false; active.current?.abort(); clearInterval(timer); document.removeEventListener('visibilitychange', visible) }
   }, [])
 
   const prepare = (request: DevSpaceConversationPreparation) => {
@@ -201,6 +229,7 @@ export default function Console({ draft: controlledDraft, onDraftChange, onPrepa
       const rejected = [400, 401, 403, 404, 409, 422].includes(response.status) && data?.ok === false && data?.code !== 'CANCELLATION_RESULT_UNKNOWN'
       if (accepted) {
         setNotice(typeof data?.note === 'string' ? data.note : t(action === 'stop' ? '已要求停止舊派工。' : '已取消尚未開始的舊派工。'))
+        refresh()
         pull()
       } else if (rejected) {
         setError(planReplyMessage(data) || t('操作未完成'))
@@ -251,7 +280,7 @@ export default function Console({ draft: controlledDraft, onDraftChange, onPrepa
           <p className="font-mono text-xs text-mute2">ChatGPT Conversation / DevSpace MCP</p>
           <h1 id="console-heading" className="mt-2 text-2xl font-semibold">{t('執行準備與舊派工紀錄')}</h1>
           <p className="mt-2 text-sm leading-6 text-mute2">
-            {t('新的編碼工作、重做與續作都會前往 DevSpace 分頁，讓你貼入 ChatGPT「對話」。下方舊派工只供查看、停止或取消。')}
+            {isPreview() ? t('預覽版只能查看舊工單或準備新的對話草稿。') : t('新的編碼工作、重做與續作都會前往 DevSpace 分頁，讓你貼入 ChatGPT「對話」。下方舊派工只供查看、停止或取消。')}
           </p>
         </header>
 
@@ -270,29 +299,40 @@ export default function Console({ draft: controlledDraft, onDraftChange, onPrepa
         <div className="rounded-xl border border-line bg-panel p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="font-semibold">{t('舊派工紀錄')}</h2>
-            <button type="button" className={button} onClick={pull}>{t('重新整理狀態')}</button>
+            <button type="button" className={button} onClick={() => { pull(); refresh() }}>{t('重新整理狀態')}</button>
           </div>
-          <p className="text-xs leading-5 text-mute2">{t('讀取這份清單不會送出補話、重派或自動接力。只有「停止」與「取消」仍會操作已存在的舊工作。')}</p>
-          {!records.length && <p className="text-sm text-mute3">{t('目前沒有任何派工紀錄')}</p>}
+          <p className="text-xs leading-5 text-mute2">{!isPreview() && t('讀取這份清單不會送出補話、重派或自動接力。只有「停止」與「取消」仍會操作已存在的舊工作。')}</p>
+          <p role="status" className="text-xs text-mute2">
+            {historyRead === 'failed' ? (lang === 'en' ? 'History unavailable. Showing the last known records.' : '歷史紀錄無法更新，暫時保留上次資料。')
+              : fresh && snapshot?.sources.registry.state === 'ready'
+                ? (lang === 'en' ? 'Registry checked ' : '登錄核對時間 ') + new Date(snapshot.checkedAt).toLocaleString()
+                : lang === 'en' ? 'Current work status is unconfirmed.' : '目前工作狀態尚未確認。'}
+          </p>
+          {historyRead === 'loaded' && !records.length && <p className="text-sm text-mute3">{t('目前沒有任何派工紀錄')}</p>}
+          {focusRecord && historyRead === 'loaded' && !records.some(row => row.id === focusRecord) && <p role="status" className="text-xs text-mute2">
+            {lang === 'en' ? 'The selected job is outside the recent history.' : '這項工作已不在最近的紀錄中。'}
+          </p>}
           {[...live, ...done].map(record => {
             const state = stateOf(record)
             const status = look(state)
             const running = state === 'running'
             const waiting = state === 'waiting'
             return (
-              <article key={record.id} className="rounded-lg border border-line2 bg-app p-4">
+              <article key={record.id} tabIndex={-1} ref={record.id === focusRecord ? focusElement : undefined}
+                className={`rounded-lg border bg-app p-4 ${record.id === focusRecord ? 'border-teal-500 ring-1 ring-teal-500' : 'border-line2'}`}>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium">{record.tool}</span>
                   <span className={`text-xs ${status.tone}`}>{state === 'unknown' && lang === 'en' ? 'Unknown' : status.label}</span>
                   <span className="ml-auto font-mono text-[11px] text-mute3">{record.id}</span>
                 </div>
+                {record.receiptId && <p className="mt-2 break-all font-mono text-xs text-mute2">{lang === 'en' ? 'Receipt' : '回執'} · {record.receiptId}</p>}
                 {record.cancelOrderPending && <p role="status" className="mt-2 text-xs text-amber-600">{lang === 'en' ? 'Cancellation is unconfirmed. Check the original terminal and record; do not resend.' : '取消結果待確認，請先核對原終端與登錄；不要重送。'}</p>}
                 <p className="mt-2 whitespace-pre-wrap break-words text-sm text-ink2">{record.task}</p>
                 {record.cwd && <p className="mt-2 break-all font-mono text-xs text-mute3">{record.cwd}</p>}
                 {record.tail && <p className="mt-2 truncate rounded bg-panel px-2 py-1 font-mono text-xs text-mute2">{record.tail}</p>}
                 <div className="mt-3 flex flex-wrap gap-2">
-                  {running && record.mode !== 'terminal' && <button type="button" className={button} disabled={!!busy || !!unknownControls[record.id]} onClick={() => void control('stop', record)}>{busy === `stop:${record.id}` ? t('正在停止…') : t('⏹ 停止')}</button>}
-                  {waiting && <button type="button" className={button} disabled={!!busy || !!unknownControls[record.id]} onClick={() => void control('cancel', record)}>{busy === `cancel:${record.id}` ? t('正在取消…') : t('✕ 取消')}</button>}
+                  {!isPreview() && running && record.mode !== 'terminal' && <button type="button" className={button} disabled={!!busy || !!unknownControls[record.id]} onClick={() => void control('stop', record)}>{busy === `stop:${record.id}` ? t('正在停止…') : t('⏹ 停止')}</button>}
+                  {!isPreview() && waiting && <button type="button" className={button} disabled={!!busy || !!unknownControls[record.id]} onClick={() => void control('cancel', record)}>{busy === `cancel:${record.id}` ? t('正在取消…') : t('✕ 取消')}</button>}
                   <button type="button" disabled={!!record.cancelOrderPending || !!unknownControls[record.id]} className={button} title={lang === 'en' ? 'Prepare a new ChatGPT conversation; this does not resume the original CLI session.' : '準備新的 ChatGPT 對話，不會恢復原 CLI 工作階段。'} onClick={() => prepareRetry(record)}>{t('在 ChatGPT 對話重做')}</button>
                   {!isLocalAnswerRecord(record) && <button type="button" disabled={!!record.cancelOrderPending || !!unknownControls[record.id]} className={button} title={lang === 'en' ? 'Prepare a new ChatGPT conversation; this does not resume the original CLI session.' : '準備新的 ChatGPT 對話，不會恢復原 CLI 工作階段。'} onClick={() => { setReplyTo(replyTo === record.id ? null : record.id); setReplyText('') }}>{t('在 ChatGPT 對話續作')}</button>}
                   <button type="button" className={button} onClick={() => void toggleLog(record)}>{openLog === record.id ? t('收合日誌') : t('查看日誌')}</button>

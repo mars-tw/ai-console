@@ -1,0 +1,12 @@
+.station-icon {
+  flex: none;
+  display: inline-block;
+  vertical-align: middle;
+  background-image: url('/office/illustrated/station.webp');
+  background-size: 400% 400%;
+  background-repeat: no-repeat;
+}
+.workbench-tabs button[data-app-view] { display:inline-flex; gap:6px; align-items:center; min-height:34px; }
+.workbench-tabs button[data-app-view][aria-pressed=true] { background:#135444; color:white; }
+.workbench-tabs button[data-app-view]:not([aria-pressed=true]):hover { color:rgb(var(--c-ink)); }
+.workbench-tabs button[data-app-view] .station-icon { filter:drop-shadow(0 1px 1px #18261d18); }

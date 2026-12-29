@@ -29,6 +29,19 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+def _asset_manifest(dist, main):
+    manifest = {
+        'index.html': {'file': 'assets/' + main, 'name': 'index', 'isEntry': True,
+                       'dynamicImports': ['desktop', 'src/mobile/MobileApp.tsx']},
+        'desktop': {'file': 'assets/App-AAAA1111.js', 'name': 'App'},
+        'src/mobile/MobileApp.tsx': {'file': 'assets/MobileApp-BBBB2222.js', 'name': 'MobileApp',
+                                    'imports': ['index.html']},
+    }
+    (dist / 'asset-manifest.json').write_text(json.dumps(manifest))
+    (dist / 'assets' / 'App-AAAA1111.js').write_text('desktop_only')
+    (dist / 'assets' / 'MobileApp-BBBB2222.js').write_text('phone_module')
+
+
 class TestBoundAddress(unittest.TestCase):
     def test_local_listeners_do_not_block_on_reverse_dns(self):
         for server in (api.SingleInstanceServer, api.BoundAddressHTTPServer):
@@ -187,6 +200,7 @@ class TestRemoteServer(unittest.TestCase):
         原本這條路找不到檔就退回 index.html（text/html），瀏覽器拒絕把它當模組執行，手機頁一片白。"""
         dist = self.tmp / "dist"
         (dist / "assets").mkdir(parents=True)
+        _asset_manifest(dist, 'probe-a1b2c3d4.js')
         (dist / "assets" / "probe-a1b2c3d4.js").write_text("export const ok = 1\n", encoding="utf-8")
         (dist / "index.html").write_text("<html></html>", encoding="utf-8")
         with mock.patch.object(api, "DIST_DIR", dist):
@@ -231,10 +245,16 @@ class TestRemoteServer(unittest.TestCase):
         (dist / "index.html").write_text("synthetic shell", encoding="utf-8")
         for name in ("sw.js", "manifest.webmanifest", "icon.svg"):
             (dist / "m" / name).write_text("synthetic mobile resource", encoding="utf-8")
+        _asset_manifest(dist, 'index-Cdcth-fd.js')
         (dist / "assets" / "index-Cdcth-fd.js").write_text("synthetic module", encoding="utf-8")
         (dist / "favicon.png").write_bytes(b"synthetic favicon")
         with mock.patch.object(api, "DIST_DIR", dist):
-            for path in ("/m", "/m/", "/m/sw.js", "/m/manifest.webmanifest", "/m/icon.svg",
+            for path in ('/assets/App-AAAA1111.js', '/m/assets/App-AAAA1111.js'):
+                for token in (None, self.token):
+                    code, body = self._req(path, token=token)
+                    self.assertEqual(code, 403)
+                    self.assertNotIn('desktop_only', str(body))
+            for path in ("/m", "/m/", "/m/sw.js", "/m/manifest.webmanifest", "/m/icon.svg", "/m/assets/MobileApp-BBBB2222.js",
                          "/assets/index-Cdcth-fd.js", "/m/assets/index-Cdcth-fd.js",
                          "/favicon.png", "/m/favicon.png"):
                 with self.subTest(path=path):

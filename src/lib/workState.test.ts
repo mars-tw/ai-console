@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createWorkStateObserver, isWorkStateFresh, readWorkStateOnce, validateWorkState, type WorkState } from './workState'
+import { reconcileHistory, createWorkStateObserver, isWorkStateFresh, readWorkStateOnce, validateWorkState, type WorkState } from './workState'
 
 const payload = (): WorkState & { ok: true } => ({ ok: true, schemaVersion: 1, checkedAt: new Date().toISOString(), validForMs: 15000,
   coverage: 'registered_recent_30', taskDataAvailable: true, tools: {}, projects: [], dispatches: [], runtimeSessions: [],
@@ -15,6 +15,24 @@ describe('passive work-state contract', () => {
     expect(validateWorkState({ ...payload(), dispatches: [{ ...row, state: 'done' }] })).toBeNull()
     expect(validateWorkState({ ...payload(), dispatches: [{ ...row, state: 'failed' }] })).toBeNull()
     expect(validateWorkState({ ...payload(), dispatches: [{ ...row, state: 'unknown' }] })).not.toBeNull()
+  })
+  it('joins only fresh matching work records and never upgrades a partial result into success', () => {
+    const snapshot = payload()
+    const record = { id: 'example', tool: 'codex', task: 'original', started: '2026-12-28', mode: 'headless' as const, log: '', state: 'done' as const }
+    const event = { ...record, state: 'unknown' as const, task: 'anonymous', runtimePhase: 'ended' as const, taskOutcome: 'unknown' as const,
+      providerOutcome: 'succeeded', cancelOrderPending: false, origin: 'registry' as const, source: 'registry' as const,
+      receiptId: 'rcpt-' + 'a'.repeat(24), outcome: 'unknown' as const, observedAt: snapshot.checkedAt,
+      evidence: { process: 'not_observed', reason: 'absent', terminal: 'provider', terminalReason: 'no proof' } }
+    snapshot.dispatches = [event]
+    expect(validateWorkState(snapshot)).not.toBeNull()
+    expect(reconcileHistory([record], snapshot, true)[0]).toMatchObject({ state: 'unknown', task: 'original', receiptId: event.receiptId })
+    expect(reconcileHistory([record], snapshot, false)[0]).toMatchObject({ state: 'unknown', receiptId: null })
+    expect(reconcileHistory([{ ...record, started: 'other' }], snapshot, true)[0].receiptId).toBeNull()
+    for (const patch of [{ outcome: 'ok' }, { receiptId: 'bad' }, { observedAt: 'other' }, { source: 'runtime_session' },
+      { state: 'failed', outcome: 'failed', taskOutcome: 'failed', receiptId: null }]) {
+      expect(validateWorkState({ ...snapshot, dispatches: [{ ...event, ...patch }] })).toBeNull()
+    }
+    expect(validateWorkState({ ...snapshot, dispatches: [event, event] })).toBeNull()
   })
   it('uses producer snapshot time, rejecting old or implausibly future snapshots', () => {
     const data = payload(), checked = Date.parse(data.checkedAt)

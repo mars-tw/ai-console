@@ -17,6 +17,7 @@ import {
   sourceStatusLabel,
   sourceTone,
   syncCompletionSummary,
+  syncReports,
 } from './ConversationSync'
 import type { ConversationSourceHealth } from './ConversationSync'
 import type { ConversationScanReport, ConversationSummary, IndexData } from '@/types/data'
@@ -86,6 +87,28 @@ describe('對話匯入／同步摘要', () => {
     expect(calls[0]).toEqual({ url: '/api/refresh', method: 'POST', cache: undefined, body: JSON.stringify({ rescan: true, deep: false }) })
     expect(calls[1]?.url).toMatch(/^\/data\/index\.json\?sync=\d+$/)
     expect(calls[1]?.cache).toBe('no-store')
+  })
+
+  it('retries only requested failed sources and checks the readback scope', async () => {
+    const calls: RequestInit[] = []
+    const fixture = async (_url: RequestInfo | URL, init?: RequestInit) => {
+      calls.push(init || {})
+      return new Response(JSON.stringify(init?.method === 'POST' ? { ok: true }
+        : { ...indexWith([]), scan: { retried: ['codex'] } }))
+    }
+    await requestConversationSync(fixture, undefined, { retrySources: ['codex'] })
+    expect(JSON.parse(String(calls[0].body))).toEqual({ retrySources: ['codex'] })
+    await expect(requestConversationSync(fixture, undefined, { retrySources: ['claude'] })).rejects.toThrow()
+    for (const retrySources of [['../../unsafe'], ['codex', 'codex'], []]) {
+      await expect(requestConversationSync(fixture, undefined, { retrySources })).rejects.toThrow()
+    }
+    expect(calls).toHaveLength(4)
+    const data = indexWith([])
+    data.sourceReports = [{ sourceId: 'codex', label: 'Codex', state: 'partial', observedAt: '2026-12-28T00:00:00Z',
+      lastSuccessAt: null, partialReason: 'index-invalid-line', reasons: [], readFiles: 1, reusedFiles: 2, retained: 1 }]
+    expect(syncReports(data)).toHaveLength(1)
+    data.sourceReports[0].readFiles = -1
+    expect(syncReports(data)).toHaveLength(0)
   })
 
   it('sends explicit expanded-search options and unique user-chosen roots', async () => {

@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { t, useLang } from '@/i18n'
 import {
-  buildDevSpaceConversationPrompt,
+  checkDevSpaceWorkspace,
   clearDevSpaceInstructions,
   copyThenOpenDevSpace,
   DEVSPACE_MODELS,
   devSpaceRequest,
-  devSpaceWorkbenchState,
+  devSpaceDraftView,
   isDevSpaceModel,
   parseDevSpaceStatus,
   pollDevSpace,
@@ -35,6 +35,8 @@ function readinessTitle(reason: DevSpaceWorkbenchReason): string {
     case 'unreadable': return t('DevSpace 狀態無法讀取')
     case 'uninstalled': return t('尚未安裝 DevSpace')
     case 'missing-configuration': return t('DevSpace 尚未完成設定')
+    case 'no-roots': return t('尚未設定允許的工作目錄')
+    case 'no-project': return t('請先選擇專案資料夾')
     case 'invalid-project': return t('專案資料夾不在允許範圍')
     case 'empty-instructions': return t('尚未填寫工作內容')
     case 'mcp-stopped': return t('MCP 尚未啟動')
@@ -48,7 +50,9 @@ function readinessDetail(reason: DevSpaceWorkbenchReason): string {
     case 'unreadable': return t('目前草稿會保留。請確認背景服務後重新整理狀態。')
     case 'uninstalled': return t('先依官方說明完成安裝；本頁不會自動安裝或變更允許目錄。')
     case 'missing-configuration': return t('請完成 DevSpace 設定與公開 HTTPS MCP 入口，再回來重新整理。')
-    case 'invalid-project': return t('請選擇 allowedRoots 內的專案，或直接輸入完整路徑。')
+    case 'no-roots': return t('請先設定允許目錄，再重新整理狀態。')
+    case 'no-project': return t('請選擇允許的工作目錄，或其中的子目錄。')
+    case 'invalid-project': return t('目前路徑不在允許範圍。請重新選擇專案，工作內容會保留。')
     case 'empty-instructions': return t('先寫下要在 ChatGPT 對話中完成的工作。')
     case 'mcp-stopped': return t('草稿已可複製；實際執行前仍須啟動 MCP，並在 ChatGPT 對話中加入 DevSpace。')
     case 'mcp-running': return t('可複製指示並開啟 ChatGPT；仍需選擇「對話」、加入 DevSpace、確認模型後自行貼上送出。')
@@ -70,14 +74,17 @@ export default function DevSpaceConsole({ draft, onDraftChange }: DevSpaceConsol
   const [revision, setRevision] = useState(0)
   const [diagnostic, setDiagnostic] = useState('')
   const serviceRunning = useRef(false)
-  const actionRunning = useRef(false)
-  const cwd = draft.workspace ?? status?.allowedRoots[0] ?? ''
-  const readiness = devSpaceWorkbenchState(status, statusError, cwd, draft.instructions)
+  const pendingAction = useRef<AbortController | null>(null)
+  const [accessIssue, setAccessIssue] = useState('')
+  const { cwd, readiness, prompt } = devSpaceDraftView(draft, status, statusError, t)
   const projectValid = !statusError && !!status?.installed && status.configured
     && withinDevSpaceRoots(cwd, status.allowedRoots)
+  const roots = status?.installed && status.configured && !statusError ? status.allowedRoots : []
   const hasFolderPicker = typeof window !== 'undefined'
     && typeof window.acSetup?.chooseDirectory === 'function'
-  const prompt = buildDevSpaceConversationPrompt(draft, t)
+
+  // A previous project's delayed response must never open a window or replace this draft.
+  useEffect(() => () => { pendingAction.current?.abort() }, [draft, prompt])
 
   useEffect(() => pollDevSpace(
     async signal => parseDevSpaceStatus(await devSpaceRequest('status', undefined, signal)),
@@ -87,6 +94,9 @@ export default function DevSpaceConsole({ draft, onDraftChange }: DevSpaceConsol
   ), [revision])
 
   function changeDraft(patch: Partial<DevSpaceDraft>) {
+    setError('')
+    setNotice('')
+    if (patch.workspace !== undefined) setAccessIssue('')
     onDraftChange(updateDevSpaceDraft(draft, patch))
   }
 
@@ -123,18 +133,38 @@ export default function DevSpaceConsole({ draft, onDraftChange }: DevSpaceConsol
   }
 
   async function runAction(action: Exclude<ConversationAction, ''>, operation: () => Promise<void>) {
-    if (actionRunning.current) return
-    actionRunning.current = true
+    if (pendingAction.current) return
+    const controller = new AbortController()
+    pendingAction.current = controller
     setActionBusy(action)
     setError('')
     setNotice('')
-    try { await operation() } finally {
-      actionRunning.current = false
+    try {
+      if (action === 'copy' || action === 'copy-open') {
+        if (!readiness.canCopy || !prompt) return
+        try {
+          await checkDevSpaceWorkspace(cwd, AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]))
+        } catch (reason) {
+          if (controller.signal.aborted) return
+          const message = errorMessage(reason, '')
+          setAccessIssue([
+            '找不到這個專案資料夾。', '此專案不在 DevSpace 設定的 allowedRoots 範圍內。', '無法確認 Git 專案範圍，請稍後再試。',
+          ].includes(message) ? message : '無法重新確認專案範圍，請重新整理狀態。')
+          setRevision(value => value + 1)
+          return
+        }
+        if (controller.signal.aborted) return
+        setAccessIssue('')
+      }
+      await operation()
+    } finally {
+      pendingAction.current = null
       setActionBusy('')
     }
   }
 
   async function openChatGPTWindow() {
+    pendingAction.current?.signal.throwIfAborted()
     if (typeof window === 'undefined') throw new Error('無法開啟 ChatGPT。')
     if (window.acChatGPT) {
       const result = await window.acChatGPT.open()
@@ -159,6 +189,7 @@ export default function DevSpaceConsole({ draft, onDraftChange }: DevSpaceConsol
       }
       try {
         const selected = await window.acSetup.chooseDirectory()
+        if (pendingAction.current?.signal.aborted) return
         const next = resolveDevSpaceDirectory(draft.workspace, selected)
         if (!selected?.trim()) {
           setNotice('未變更專案資料夾。')
@@ -219,8 +250,8 @@ export default function DevSpaceConsole({ draft, onDraftChange }: DevSpaceConsol
     : status.installed ? `${t('已安裝')}${status.version ? ` · ${status.version}` : ''}` : t('尚未安裝')
   const configurationState = statusError ? t('無法確認') : !status ? t('正在讀取…')
     : status.configured ? t('已設定') : t('尚未設定')
-  const projectState = statusError || !status ? t('待確認') : !cwd ? t('尚未選擇')
-    : projectValid ? t('有效') : t('不在允許範圍')
+  const projectState = statusError || !status || accessIssue ? t('待確認') : !cwd.trim() ? t('尚未選擇')
+    : projectValid ? t('已設定') : t('不在允許範圍')
   const instructionsState = draft.instructions.trim() ? t('已填寫') : t('尚未填寫')
   const mcpState = statusError ? t('無法確認') : !status ? t('正在讀取…')
     : status.service.running ? t('執行中') : t('未啟動')
@@ -246,7 +277,7 @@ export default function DevSpaceConsole({ draft, onDraftChange }: DevSpaceConsol
           <div className="min-w-0 flex-1" aria-live="polite">
             <p className="text-xs font-medium text-mute2">{t('DevSpace 準備狀態')}</p>
             <h2 className="mt-1 font-semibold">{readinessTitle(readiness.reason)}</h2>
-            <p className="mt-1 text-sm leading-6 text-mute2">{readinessDetail(readiness.reason)}</p>
+            <p className="mt-1 text-sm leading-6 text-mute2">{accessIssue && readiness.canCopy ? t(accessIssue) : readinessDetail(readiness.reason)}</p>
           </div>
           <div className="flex flex-wrap gap-2">
             {readiness.canStartMcp && <button type="button" className={primaryButton} disabled={!!serviceBusy} onClick={() => { void service('start') }}>
@@ -256,7 +287,7 @@ export default function DevSpaceConsole({ draft, onDraftChange }: DevSpaceConsol
               {t(serviceBusy === 'doctor' ? '正在檢查…' : '檢查 DevSpace 設定')}
             </button>}
             <button type="button" className={button} disabled={!!serviceBusy} onClick={refreshStatus}>{t('重新整理狀態')}</button>
-            {(readiness.reason === 'uninstalled' || readiness.reason === 'missing-configuration') && <a className={`${button} inline-block`} href="https://github.com/Waishnav/devspace" target="_blank" rel="noreferrer">
+            {(readiness.reason === 'uninstalled' || readiness.reason === 'missing-configuration' || readiness.reason === 'no-roots') && <a className={`${button} inline-block`} href="https://github.com/Waishnav/devspace" target="_blank" rel="noreferrer">
               {t(readiness.reason === 'uninstalled' ? '開啟 DevSpace 安裝說明' : '開啟 DevSpace 設定說明')}
             </a>}
           </div>
@@ -288,12 +319,28 @@ export default function DevSpaceConsole({ draft, onDraftChange }: DevSpaceConsol
         <p className="text-xs leading-5 text-mute2">{t('清除對話草稿只會清除工作內容；專案資料夾與偏好模型會保留。工作內容不會寫入永久儲存。')}</p>
 
         <label className="block text-xs text-mute2" htmlFor="devspace-project">{t('專案資料夾')}</label>
+        {roots.length > 0 && <select
+          className={input}
+          id="devspace-allowed-project"
+          aria-label={t('從允許目錄選取並套用到草稿')}
+          value={roots.includes(cwd) ? cwd : ''}
+          disabled={!!actionBusy}
+          onChange={event => {
+            const workspace = event.target.value
+            if (!roots.includes(workspace)) return
+            changeDraft({ workspace })
+            setNotice('已選擇專案資料夾。')
+          }}
+        >
+          <option value="" disabled>{t('從允許目錄選取並套用到草稿')}</option>
+          {roots.map(root => <option key={root} value={root}>{root}</option>)}
+        </select>}
         <div className="flex flex-wrap gap-2">
           <input
             id="devspace-project"
             className={`${input} min-w-0 flex-1 font-mono`}
-            list="devspace-roots"
             value={cwd}
+            aria-invalid={!!accessIssue || readiness.reason === 'invalid-project'}
             disabled={!!actionBusy}
             onChange={event => changeDraft({ workspace: event.target.value })}
             placeholder="C:\\Projects\\my-project"
@@ -310,9 +357,8 @@ export default function DevSpaceConsole({ draft, onDraftChange }: DevSpaceConsol
             {t(actionBusy === 'folder' ? '正在開啟…' : '選擇資料夾')}
           </button>
         </div>
-        <datalist id="devspace-roots">{status?.allowedRoots.map(root => <option key={root} value={root} />)}</datalist>
         {!hasFolderPicker && <p className="text-xs text-mute2">{t('資料夾選擇器僅在桌面版可用，請直接輸入完整路徑。')}</p>}
-        {!!status && !statusError && status.configured && !projectValid && <p className="text-xs text-amber-700 dark:text-amber-300">{t('請選擇 DevSpace 允許範圍內的專案。')}</p>}
+        {readiness.reason === 'invalid-project' && <p className="text-xs text-amber-700 dark:text-amber-300">{readinessDetail(readiness.reason)}</p>}
 
         <label className="block text-xs text-mute2" htmlFor="devspace-model">{t('偏好對話模型')}</label>
         <select id="devspace-model" className={`${input} sm:max-w-xs`} value={draft.model} disabled={!!actionBusy} onChange={event => {
@@ -338,12 +384,13 @@ export default function DevSpaceConsole({ draft, onDraftChange }: DevSpaceConsol
           </button>
         </div>
         <p id="devspace-action-help" className="text-xs leading-5 text-mute2">{t('主按鈕只會先複製再開啟 ChatGPT，不會替你貼上、送出訊息或選擇模型。')}</p>
+        {accessIssue && <p role="alert" className="text-sm text-red-600 dark:text-red-300">{t(accessIssue)}</p>}
         {!readiness.canCopy && <p className="text-xs text-mute2">{t('完成上方準備項目後即可複製；MCP 可稍後啟動，但執行前必須啟動。')}</p>}
 
-        <details>
+        {prompt && !accessIssue && <details>
           <summary className="cursor-pointer text-xs text-mute2">{t('檢視將要複製的指示')}</summary>
           <pre className="mt-3 whitespace-pre-wrap break-words rounded-md bg-app p-3 text-xs leading-6">{prompt}</pre>
-        </details>
+        </details>}
       </div>
 
       <details className="rounded-xl border border-line bg-panel p-5">

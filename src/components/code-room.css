@@ -1,0 +1,18 @@
+.code-room {container-type:inline-size}
+.code-room > div > header {position:relative;align-items:center;gap:16px;margin-bottom:14px;border-radius:16px;padding:23px clamp(18px,2.5cqw,30px);background:linear-gradient(92deg,#0b282bf5,#163639d9 42%,#12353540 78%),url('/office/illustrated/desk-banner.webp') center 64% / cover;color:#fcfff9}
+.code-room header>div:first-child {max-width:62%}
+.code-room header .text-mute2 {color:#e3eee6}
+.code-actions {display:flex;align-items:flex-end;flex-direction:column;gap:9px}
+.code-actions button {background:#fff;color:#163d33;border:0;font-weight:650}
+.code-actions button:hover {background:#d2eee5}
+.code-room .code-actions button:disabled {opacity:.84;color:#596b65}
+.code-readiness {display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding:10px 13px;border-radius:10px;border:1px solid rgb(var(--c-line2));background:rgb(var(--c-panel));margin-bottom:21px;font-size:13px}
+.code-readiness li {display:flex;gap:9px;align-items:center;color:rgb(var(--c-mute))}
+.code-readiness li>span {font:600 12px/1 ui-monospace,monospace;display:grid;place-items:center;width:25px;height:25px;flex:none;border-radius:50%;background:rgb(var(--c-elev));border:1px solid rgb(var(--c-line2))}
+.code-readiness li[data-ready=true]>span {background:#197358;color:white;border-color:transparent}
+.code-room aside {border-radius:12px;padding:20px;height:fit-content;background:rgb(var(--c-panel));border:1px solid rgb(var(--c-line))}
+@container(max-width:680px){
+ .code-room header>div:first-child{max-width:none}
+ .code-room .code-actions{flex-direction:row;flex-wrap:wrap}
+ .code-readiness{grid-template-columns:repeat(2,1fr);gap:12px}
+}

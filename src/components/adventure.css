@@ -1,16 +1,16 @@
 /* Keep the map, menu and turn controls readable in any host theme or split pane. */
 .ember-game {
-  --sea: #0c1c20;
-  --board: #14292d;
-  --tile: #20393c;
-  --line: #345054;
-  --paper: #f6f6e8;
-  --soft: #b3c9c8;
-  --green: #93e4be;
-  --gold: #ffd079;
+  --sea: #0c1525;
+  --board: #15253a;
+  --tile: #20364d;
+  --line: #3a5269;
+  --paper: #f8f4e5;
+  --soft: #c0cddd;
+  --green: #9de1cf;
+  --gold: #ffcf7e;
   container: game / inline-size;
   scrollbar-gutter: stable;
-  background: radial-gradient(ellipse at top left, #1a3b39 0, transparent 60%), var(--sea);
+  background: radial-gradient(ellipse at top center,#213855,transparent 72%),var(--sea);
   font-variant-numeric: tabular-nums;
 }
 .ember-frame {
@@ -38,9 +38,7 @@
 .ember-profile .bg-app { background-color: var(--line); margin: 4px 0; }
 .ember-profile b { color: var(--paper); }
 .ember-profile small { display: block; font-size: 11px; }
-.ember-profile img { height: 44px; image-rendering: pixelated; }
 .ember-purse { gap: 8px; color: var(--gold); font-weight: 800; font-size: 16px; padding: 6px 12px; border-radius: 6px; background: #ffffff09; }
-.ember-purse i { width: 21px; height: 21px; background: url(/office/rpg/icons/icon-coin.png) center/contain no-repeat; image-rendering: pixelated; }
 .ember-purse:hover { background-color: var(--tile); }
 .ember-tabs { gap: 5px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
 .ember-tabs button {
@@ -66,7 +64,7 @@
   background: #0d151b;
 }
 .ember-panorama { aspect-ratio: 2.12; min-height: 275px; max-height: 42dvh; width: 100%; }
-.ember-land { position: absolute; width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
+.ember-land { position: absolute; inset:0; width: 100%; height: 100%; }
 .is-heroic .ember-land { filter: hue-rotate(-24deg) saturate(1.24); }
 .ember-panorama::after {
   content: ''; position: absolute; inset: 0; pointer-events: none;
@@ -79,21 +77,17 @@
 .ember-place p { line-height: 1.5; font-size: clamp(13px,1.2cqw,16px); color: #fff; font-weight: 550; max-width: 45ch; }
 .ember-tags { gap: 7px; margin-top: 12px; font-size: 12px; flex-wrap: wrap; }
 .ember-tags span { padding: 3px 10px; background: #0c1e2fbd; color: #fff6da; border: 1px solid #fff5; border-radius: 4px; }
-.ember-scene-actors { position: absolute; inset: 0; z-index: 1; image-rendering: pixelated; }
-.ember-scene-actors > *, .ember-party-art > * { filter: drop-shadow(0 5px 0 #0816174f); }
-.ember-party-art { position: absolute; left: 7%; bottom: 12%; height: 30%; width: 36%; justify-content: flex-end; align-items: flex-end; }
-.ember-avatar { height: 100%; max-width: 34%; object-fit: contain; object-position: 50% bottom; flex: none; }
-.ember-dragon { display: inline-block; width: 42px; height: 42px; flex: none; background-size: 400% 300%; background-position: left top; image-rendering: pixelated; }
-.ember-recruit { width: 38px; height: 42px; object-fit: contain; image-rendering: pixelated; }
-.ember-party-art .ember-recruit, .ember-party-art .ember-dragon {
-  width: auto; height: 77%; aspect-ratio: 1; background-position: 0 50%; object-position: center bottom;
-  margin-left: -10%; flex-shrink: 0;
-}
-.ember-party-art > :nth-last-child(n+3) { height: 62%; }
-.ember-party-art > :nth-last-child(n+4) { height: 52%; }
-.ember-foe { position: absolute; bottom: 14%; right: 25%; height: 23%; width: 15%; object-fit: contain; object-position: bottom; animation: ember-hover 2.8s ease-in-out infinite; }
-.ember-foe.small { height: 17%; width: 11%; bottom: 20%; right: 12%; animation-delay: -1.25s; }
-.ember-flag { position: absolute; height: 36%; right: 3%; bottom: 23%; }
+.ember-scene-actors { position: absolute; inset: 0; z-index: 1;  }
+.ember-party-art { position:absolute;left:4%;bottom:12%;width:37%;height:40%;justify-content:flex-end;align-items:end; }
+.ember-party-art > span {flex:none;filter:drop-shadow(2px 4px 3px #0f162285)}
+.ember-party-art .ember-avatar {height:100%}
+.ember-recruit {width:46px;flex:none}
+.ember-party-art .ember-recruit {width:auto;height:60%;margin-right:-11%}
+.ember-party-art .ember-recruit:nth-child(even) {height:52%;margin-bottom:7%}
+.ember-party-art .ember-pet {height:34%;position:absolute;bottom:-8%;right:-12%;z-index:2}
+.ember-foe {position:absolute;bottom:10%;right:22%;height:32%;filter:drop-shadow(1px 4px 4px #1411227a);animation:ember-hover 3.25s ease-in-out infinite}
+.ember-foe.boss {height:51%;right:12%;bottom:13%}
+.ember-foe.small {height:27%;bottom:16%;right:7%;animation-delay:-1.25s}
 .ember-particles i {
   width: 4px; height: 4px; position: absolute; background: #fffdd7; box-shadow: 0 0 10px 3px #ffe897bf;
   animation: ember-float 6s linear infinite; z-index: 1; pointer-events: none;
@@ -104,7 +98,6 @@
 .ember-mission, .ember-recap, .ember-launch-row { gap: 14px; flex-wrap: wrap; }
 .ember-mission strong { font-size: 16px; }
 .ember-mission .ember-stars { margin-left: auto; }
-.ember-mission .ember-stars svg { width: 22px; height: 22px; }
 .ember-tier, .ember-modes { background: var(--sea); border-radius: 7px; padding: 4px; gap: 4px; }
 .ember-modes { display: grid; grid-template-columns: 1.16fr 1fr 1fr; }
 .ember-tier button, .ember-modes button { padding: 5px 14px; font-weight: 600; color: var(--soft); border-radius: 4px; font-size: 13px; }
@@ -154,8 +147,8 @@
 .ember-routes button:hover { background: #223d40; }
 .ember-routes button[aria-pressed=true] { background: #22443e; border-color: #589f81; color: var(--green); }
 .ember-routes button.is-locked:not([aria-pressed=true]) { color: var(--soft); }
-.ember-routes button.is-locked:not([aria-pressed=true]) img { opacity: .76; }
-.ember-routes img { width: 62px; height: 39px; object-fit: cover; border-radius: 5px; image-rendering: pixelated; }
+.ember-routes button.is-locked:not([aria-pressed=true]) .rpg-route-image { opacity: .76; }
+.ember-routes .rpg-route-image { width: 62px; height: 39px; object-fit: cover; border-radius: 5px;  }
 .ember-route-name { flex: 1; font-weight: 600; font-size: 14px; }
 .ember-route-name small { margin-top: 2px; display: block; font-size: 12px; color: var(--soft); font-weight: 400; }
 .ember-node { display: grid; place-items: center; font: 600 12px/1 ui-monospace, monospace; border: 1px solid #486769; background: var(--sea); border-radius: 50%; width: 27px; height: 27px; color: var(--soft); }
@@ -163,17 +156,16 @@
 .ember-routes svg[role=img] { margin-right: 8px; color: #95b2b4; }
 .ember-scene { container-type: inline-size; }
 .ember-scene canvas { border: none; border-radius: 0; width: 100%; aspect-ratio: 16/9; height: auto; max-height: clamp(37cqw,39dvh,500px); }
+.ember-fighthead, .ember-signal { pointer-events: none; }
 .ember-fighthead { position: absolute; inset: 0 0 auto; justify-content: space-between; background: linear-gradient(#07131eed, transparent); padding: 12px 18px 25px; color: white; text-shadow: 0 1px 2px #000; }
 .ember-signal { position: absolute; left: 50%; top: 17%; transform: translateX(-50%); padding: 6px 12px; border: 1px solid #fff5; border-radius: 6px; color: #fff; background: #102728db; white-space: nowrap; font-weight: 600; }
 .ember-signal.threat { background: #811e17ea; }
 .ember-end { position: absolute; inset: 0; display: grid; justify-items: center; align-content: center; gap: 9px; background: #05121bb5; text-shadow: 0 2px 4px #000; }
 .ember-end h2 { font-size: clamp(22px,3cqw,42px); font-weight: 820; letter-spacing: .08em; color: var(--gold); }
-.ember-end .ember-stars svg { width: 29px; height: 29px; }
 .ember-complete { gap: 10px; flex-wrap: wrap; }
 .ember-camp > div { display: grid; grid-template-columns: repeat(3,1fr); gap: 12px; }
 .ember-camp > div button { display: flex; flex-direction: column; gap: 7px; align-items: start; text-align: left; padding: 13px 14px; border-radius: 9px; border: 1px solid #456566; background: var(--tile); }
 .ember-camp > div button:hover { border-color: var(--gold); background: #2d4647; }
-.ember-camp > div button img { width: 34px; height: 34px; image-rendering: pixelated; }
 .ember-camp > div button strong { font-size: 15px; color: var(--gold); }
 .ember-camp > div button span { font-size: 13px; color: var(--soft); }
 .ember-enemies, .ember-orders { flex-wrap: wrap; gap: 8px; }
@@ -274,7 +266,7 @@
   .ember-atlas { padding-block: 12px; }
   .ember-routes { gap: 3px; margin-top: 8px; }
   .ember-routes button { padding-block: 4px; }
-  .ember-routes img { height: 34px; }
+  .ember-routes .rpg-route-image { height: 34px; }
   .ember-launch, .ember-camp, .ember-commands { padding-block: 13px; }
   .ember-launch p, .ember-camp p { margin-block: 6px; }
   .ember-launch-row { margin-top: 12px; }
@@ -284,7 +276,7 @@
   .ember-layout { gap: 12px; grid-template-columns: minmax(0,1fr) 300px; }
   .ember-atlas { padding: 12px; }
   .ember-routes button { gap: 7px; padding-block: 5px; }
-  .ember-routes img { width: 49px; height: 36px; }
+  .ember-routes .rpg-route-image { width: 49px; height: 36px; }
   .ember-tabs button { padding-inline: 10px; }
   .ember-launch { padding: 15px; }
   .ember-launch-row .ember-party { padding-inline: 10px; font-size: 13px; }
@@ -313,7 +305,7 @@
   .ember-brand h1 { font-size: 16px; }
   .ember-brand small { font-size: 9px; letter-spacing: .12em; }
   .ember-profile > div { min-width: 78px; font-size: 12px; }
-  .ember-profile img, .ember-profile b { display: none; }
+  .ember-profile .rpg-avatar-hud, .ember-profile b { display: none; }
   .ember-purse { font-size: 13px; gap: 4px; padding: 7px; }
   .ember-routes { grid-template-columns: 1fr; }
   .ember-tabs button { padding: 7px 9px; }
@@ -321,8 +313,7 @@
   .ember-place { top: 6%; max-width: 92%; }
   .ember-place p { font-size: 12px; }
   .ember-tags { margin-top: 6px; }
-  .ember-flag { height: 27%; }
-  .ember-party-art { height: 24%; }
+  .ember-party-art { height: 29%; }
   .ember-mission { gap: 8px; }
   .ember-mission strong { font-size: 14px; }
   .ember-goals { gap: 5px 13px; }

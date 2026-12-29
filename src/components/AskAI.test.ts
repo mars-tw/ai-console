@@ -11,11 +11,40 @@ import {
   pickSetupLocal,
   planAskSubmit,
   rollbackAskSession,
+  switchAskConnection,
+  selectableContext,
   shouldRestoreDraft,
 } from './AskAI'
 import type { AskPreflightState, AskRollback, AskSession } from './AskAI'
 
 describe('Ask AI request boundary', () => {
+  it('keeps the visible draft but never sends a previous service transcript to a new one', () => {
+    const first: AskSession = { connectionId: 'a', model: 'one', input: 'Draft', messages: [{ role: 'user', text: 'Private A' }] }
+    const second = switchAskConnection(first, { connectionId: 'b', model: 'two' })
+    expect(second.input).toBe('Draft')
+    expect(second.messages).toEqual([])
+    expect(JSON.stringify(askMessages(second.messages, second.input))).not.toContain('Private A')
+    const back = switchAskConnection({ ...second, messages: [{ role: 'assistant', text: 'Private B' }] }, { connectionId: 'a', model: 'one' })
+    expect(back.messages).toEqual(first.messages)
+    expect(switchAskConnection(back, { connectionId: 'b', model: 'two' }).messages[0].text).toBe('Private B')
+    expect(switchAskConnection(back, { model: 'auto' }).messages).toEqual([])
+  })
+  it('only uses explicitly selected cross-service quotes, without private reasoning or excluded text', () => {
+    const previous: AskSession['previous'] = new Map([['a', [
+      { role: 'assistant', text: 'secret', reasoning: 'internal' },
+      { role: 'assistant', text: 'excluded', excludeFromContext: true },
+      { role: 'user', text: '😀'.repeat(310) },
+    ]], ['b', [{ role: 'user', text: 'already current' }]]])
+    const available = selectableContext(previous, 'b')
+    expect(available).toHaveLength(1)
+    expect([...available[0].message.text]).toHaveLength(300)
+    expect(askMessages([], 'q', 'en')).toHaveLength(2)
+    const outbound = askMessages([], 'q', 'en', Array(8).fill(available[0].message))
+    expect(outbound).toHaveLength(8)
+    expect(outbound[1].content).toContain('Quoted context')
+    expect(JSON.stringify(outbound)).not.toMatch(/secret|excluded|internal|already current/)
+    expect(askMessages(Array(20).fill({ role: 'user', text: 'a' }), 'q')).toHaveLength(14)
+  })
   it('does not advertise auto while the local model list is still unknown and preserves the draft', () => {
     const html = renderToStaticMarkup(createElement(AskAI, { session: { model: 'auto', messages: [], input: 'keep this draft' }, onSessionChange: () => {} }))
     expect(html).not.toContain('🤖 自動（建議）')

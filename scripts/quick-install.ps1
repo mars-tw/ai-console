@@ -411,6 +411,12 @@ function Start-InstalledApp([string]$Executable) {
 function Invoke-QuickInstall {
     param([string]$Source, [string]$Destination, [switch]$Unattended, [switch]$OmitDevSpace, [switch]$OmitLaunch, [switch]$Preview)
     $pin = Get-QuickInstallManifest
+    if ($pin.channel -eq 'candidate') {
+        if ($Preview) {
+            return (@{ version = $pin.version; source = 'local-candidate'; download = $null; install = $false } | ConvertTo-Json -Depth 3)
+        }
+        throw '此為本機候選版，不會安裝或覆蓋現有版本。請執行「快速啟動.cmd」或「AI控制台.exe」。'
+    }
     $sourcePath = Assert-SafePath $Source
     $destinationPath = Assert-SafePath $Destination
     if (-not $Preview) { Write-QuickInstallProgress -Activity '檢查安裝來源' -Status '正在確認本機是否有完整安裝包' }

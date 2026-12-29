@@ -180,22 +180,28 @@ class TestDispatchTools(unittest.TestCase):
         self.assertIn("local", by)
         self.assertFalse(by["local"]["limited"])
 
-    def test_直接講出自動現在會挑到誰(self):
+    def test_舊介面不再提供自動派工(self):
         self._status_file(limited=["claude", "codex"])
         self.available = {"claude", "codex", "qwen"}
-        self.assertEqual(self._call()["auto"], "qwen")
+        self.assertEqual(_Fake()._readiness_snapshot()["auto"], "qwen")
+        got = self._call()
+        self.assertIsNone(got["auto"])
+        self.assertFalse(got["ready"])
+        self.assertTrue(all(not row["ready"] for row in got["tools"]))
 
     def test_全部限流且本機未安全就緒時_auto_為空(self):
         self._status_file(limited=["claude", "codex", "qwen"])
         self.available = {"claude", "codex", "qwen"}
         self.assertIsNone(self._call()["auto"])
 
-    def test_全部限流但本機安全就緒時_auto_挑地端(self):
+    def test_地端問答就緒不會啟用已關閉的自動派工(self):
         self._status_file(limited=["claude", "codex", "qwen"])
         self.available = {"claude", "codex", "qwen"}
         self.local_facts = dict(self.READY_LOCAL)
         got = self._call()
-        self.assertEqual(got["auto"], "local")
+        self.assertEqual(_Fake()._readiness_snapshot()["auto"], "local")
+        self.assertIsNone(got["auto"])
+        self.assertFalse(got["local"]["ready"])
         self.assertFalse({x["id"]: x for x in got["tools"]}["local"]["limited"])
 
 

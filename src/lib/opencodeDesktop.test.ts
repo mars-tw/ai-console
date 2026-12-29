@@ -7,6 +7,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { OpenCodeDesktopStatus } from '@/types/opencode'
 
 interface Manager {
+  inspectInstallation(): { installed: boolean; bridgeReady: boolean }
+  heartbeat(): string
   status(): Promise<OpenCodeDesktopStatus>
   open(input: { cwd: string; model?: string }): Promise<OpenCodeDesktopStatus>
   reconnect(input: { cwd: string; model?: string; confirmInterrupt?: boolean }): Promise<OpenCodeDesktopStatus>
@@ -126,6 +128,23 @@ describe('OpenCode desktop boundaries', () => {
     expect(config.mcp.devspace.command).toEqual(['C:\\Apps\\node.exe', 'C:\\Apps\\bridge.js'])
     expect(config.share).toBe('disabled')
     expect(() => desktop.launchSpec({ model: 'unlisted' })).toThrow()
+  })
+
+  it('never substitutes installation or stale activity for a fresh owned heartbeat', async () => {
+    let time = 100
+    const readProgress = vi.fn(() => ({ state: 'connected', updatedAt: 100 }))
+    const { manager, execute, spawn } = makeManager({ readProgress, now: () => time, progressMaxAge: 200 })
+    expect(manager.inspectInstallation()).toEqual({ installed: true, bridgeReady: true })
+    expect(manager.heartbeat()).toBe('stopped')
+    expect(readProgress).not.toHaveBeenCalled()
+    expect(execute).not.toHaveBeenCalled()
+    expect(spawn).not.toHaveBeenCalled()
+    await manager.open({ cwd: project })
+    expect(manager.heartbeat()).toBe('connected')
+    time = 301
+    expect(manager.heartbeat()).toBe('unconfirmed')
+    await manager.dispose()
+    expect(manager.heartbeat()).toBe('stopped')
   })
 
   it('status reads never start a service or AI conversation and never expose credentials', async () => {
@@ -377,10 +396,15 @@ describe('OpenCode desktop boundaries', () => {
     const mainFrame = { url: 'http://127.0.0.1:4321/' }
     const window = { webContents: { mainFrame } }
     desktop.wireOpenCode({ ...setup.options, ipcMain: { handle: (channel: string, callback: (event: unknown, input?: unknown) => Promise<unknown>) => handlers.set(channel, callback) }, mainWindow: () => window, appUrl: mainFrame.url })
-    expect([...handlers.keys()]).toEqual(['opencode:status', 'opencode:open', 'opencode:reconnect', 'opencode:stop'])
+    expect([...handlers.keys()]).toEqual(['opencode:discover', 'opencode:heartbeat', 'opencode:status', 'opencode:open', 'opencode:reconnect', 'opencode:stop'])
     for (const handler of handlers.values()) expect(await handler({ sender: {}, senderFrame: mainFrame }, { cwd: project })).toMatchObject({ ok: false, code: 'forbidden' })
     expect(setup.spawn).not.toHaveBeenCalled()
     expect(setup.execute).not.toHaveBeenCalled()
+    const frame = { sender: window.webContents, senderFrame: mainFrame }
+    expect(await handlers.get('opencode:discover')!(frame)).toEqual({ installed: true, bridgeReady: true })
+    expect(await handlers.get('opencode:heartbeat')!(frame)).toEqual({ mcp: 'stopped' })
+    expect(setup.execute).not.toHaveBeenCalled()
+    expect(setup.spawn).not.toHaveBeenCalled()
     expect(await handlers.get('opencode:status')!({ sender: window.webContents, senderFrame: mainFrame })).toMatchObject({ ok: true, status: { installed: true, running: false } })
   })
 

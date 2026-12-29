@@ -1,0 +1,308 @@
+.rpg-art {display:inline-block;flex:none;background-repeat:no-repeat;aspect-ratio:1;vertical-align:middle}
+.rpg-icon {vertical-align:middle}
+.ember-brand h1, .ember-place h2, .quest-summary h2, .quest-detail h3, .profession-title h3, .rpg-room-heading h2 {
+  font-family:"Georgia","Noto Serif TC","Songti TC","PMingLiU",serif;
+  font-weight:800; letter-spacing:.045em;
+}
+.ember-brand h1 {font-size:24px}
+.ember-brand small,.ember-kicker {color:var(--gold)}
+.ember-hud {gap:18px}
+.rpg-avatar-hud {height:51px;filter:drop-shadow(0 2px 2px #0309128a)}
+.ember-tabs {gap:0;justify-content:space-between}
+.ember-tabs button {display:flex;justify-content:center;align-items:center;gap:6px;flex:1;padding:10px 8px 12px}
+.ember-tabs button small {margin-left:0;font-size:11px}
+.ember-tabs button:not([aria-pressed=true]) .rpg-icon {opacity:.84}
+.ember-tabs button[aria-pressed=true] {background:linear-gradient(transparent,#dfac5824)}
+.ember-tabs button[aria-pressed=true]::after {height:2px}
+.ember-main,.ember-atlas {border-color:#87755288}
+.ember-panorama {aspect-ratio:2.12;max-height:42dvh}
+.ember-panorama .ember-land {inset:50% auto auto 50%;aspect-ratio:16/9;min-width:100%;width:100%;height:auto;transform:translate(-50%,-50%)}
+.ember-particles i {border-radius:50%;height:3px;width:3px}
+.ember-game .ember-hero-grid .text-xs {font-size:13px}
+.ember-frame .ember-end {text-align:center;padding:8px}
+.ember-frame .ember-orders {flex-wrap:wrap}
+.ember-frame .ember-orders button {min-height:36px}
+.ember-game .ember-routes .rpg-route-image {aspect-ratio:16/10}
+@container game (width < 500px){
+ .ember-panorama .ember-land {width:auto;height:100%;aspect-ratio:16/9}
+}
+.ember-panorama::after {background:linear-gradient(119deg,#0c172ddd,transparent 58%),linear-gradient(0deg,#08152c70,transparent 20%)}
+.ember-place {max-width:68%}
+.ember-place h2 {font-size:clamp(28px,3.25cqw,48px);text-shadow:0 3px 12px #050e24b8}
+.ember-place p {font-size:15px;letter-spacing:.045em}
+.ember-world {display:flex;align-items:center;gap:9px;position:absolute;top:6%;right:3%;padding:7px 12px;border:1px solid #ffe69cb8;border-radius:8px;z-index:3;color:#fff9e1;background:#10223ad9;font-weight:660;box-shadow:0 3px 9px #10203248}
+.ember-world:hover {background:#193852}
+.ember-tier button[aria-pressed=true],.ember-modes button[aria-pressed=true] {background:#f6d38c;color:#282011}
+.ember-tier button[aria-pressed=true]:hover,.ember-modes button[aria-pressed=true]:hover {background:#ffe7af;color:#282011}
+.ember-routes button[aria-pressed=true] {border-color:#ad9057;background:#3b3940;color:#ffe7ac}
+.ember-routes button[aria-pressed=true] .ember-node {background:var(--gold);border-color:var(--gold)}
+.ember-routes button:not([aria-pressed=true]):hover {background:#273a50}
+.ember-routes .rpg-route-image {border:1px solid #ffffff2b}
+.ember-stars {align-items:center;white-space:nowrap;gap:3px}
+.ember-stars > span {display:inline-flex}
+.ember-stars .unearned {opacity:.44;filter:grayscale(1)}
+.ember-mission .ember-stars .rpg-icon {width:24px!important;height:24px!important}
+.ember-end .ember-stars .rpg-icon {width:30px!important;height:30px!important}
+.rpg-locked {font-size:11px;color:#c3ccde;white-space:nowrap}
+.rpg-guardian {height:40px;margin-right:-5px}
+.ember-cta {min-height:42px}
+.ember-scene-actors {pointer-events:none}
+.ember-enemies button {font-size:13px}
+.ember-orders {margin-top:9px}
+.ember-orders button {font-size:13px;gap:6px;padding:7px 10px}
+.ember-orders .rpg-icon {flex:none}
+.ember-health strong {display:flex;align-items:center;gap:7px}
+.party-avatar {width:32px}
+.ember-health > div > div:first-child {align-items:center}
+.ember-health > div {margin-bottom:9px}
+.ember-commands {padding:14px 17px}
+.ember-switches {margin-bottom:9px}
+.signature {display:flex;align-items:center;gap:12px;margin-top:10px;padding:7px 9px;border-radius:8px;border:1px solid var(--line);background:#0d192b}
+.signature-trigger {display:flex;gap:8px;align-items:center;font-size:14px;white-space:nowrap;color:#ffdc94}
+.ember-frame > fieldset .signature-trigger:disabled {opacity:.93;filter:saturate(.72)}
+.signature-trigger:enabled {background:#6b401e;color:#ffeaaf;box-shadow:0 0 0 1px #edc573,0 0 14px #ffbb4b36;border-radius:5px;padding-inline:6px}
+.signature-trigger kbd {color:var(--soft);font-size:11px}
+.signature-meter {flex:1;font-size:11px;color:var(--soft)}
+.signature-meter>div:first-child {display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.signature-meter [role=progressbar] {height:6px;background:var(--line);border-radius:6px;overflow:hidden;margin-top:4px}
+.signature-meter [role=progressbar] span {display:block;height:100%;background:linear-gradient(90deg,#e98955,#ffe78c);transition:width .18s}
+.signature-meter b {color:var(--gold);white-space:nowrap}
+.signature select {font-size:12px;font-weight:600;padding:5px 7px;background:var(--tile);color:var(--paper);border:1px solid var(--line);border-radius:6px}
+.ember-end .rpg-icon {filter:drop-shadow(0 2px 4px #0004)}
+.ember-frame .ember-notice {border-radius:7px}
+
+.quest-book {border-radius:14px;background:#14253a;border:1px solid #937e55;overflow:hidden}
+.quest-summary,.quest-grid,.quest-pay,.profession-title,.profession-mode,.profession-choices,.profession-choices button,.rpg-room-heading h2 {display:flex;align-items:center;gap:12px}
+.quest-summary,.profession-title {justify-content:space-between}
+.quest-summary {padding:15px 22px;border-bottom:1px solid var(--line);flex-wrap:wrap;color:var(--soft)}
+.quest-summary b {color:var(--gold);margin-left:10px}
+.quest-summary h2 {font-size:23px;color:var(--paper)}
+.quest-grid {display:grid;grid-template-columns:minmax(0,1fr) clamp(295px,28cqw,355px);gap:0;align-items:stretch}
+.quest-map {position:relative;min-height:300px;isolation:isolate;overflow:hidden}
+.quest-map img {position:absolute;width:100%;height:100%;inset:0}
+.quest-map::before {content:'';display:block;aspect-ratio:16/9}
+.quest-map button {position:absolute;display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-25%);font-size:13px;color:#fff8df;background:transparent;box-shadow:none;line-height:1.36;text-shadow:0 1px 2px #1a160d;white-space:nowrap}
+.quest-map button b,.quest-map button span {background:#0a1f37ed;border:1px solid #f4d99e;box-shadow:0 2px 6px #1d0c0460}
+.quest-map button b {display:grid;place-items:center;font-family:Georgia,serif;font-size:15px;font-weight:700;border-radius:50%;width:33px;height:33px;position:relative;z-index:1}
+.quest-map button span {padding:4px 9px;border-radius:6px;font-weight:650;margin-top:-3px}
+.quest-map button:hover,.quest-map button[aria-pressed=true] {z-index:3}
+.quest-map button:hover b,.quest-map button[aria-pressed=true] :is(span,b) {background:#ffd98a;color:#342813;text-shadow:none;border-color:#623d1d;box-shadow:0 0 0 2px #ffeba8,0 5px 16px #25190990}
+.quest-detail {border-left:1px solid #96795799;display:flex;flex-direction:column}
+.quest-detail-image {display:block;width:100%;height:clamp(96px,11.5cqw,155px);aspect-ratio:auto}
+.quest-description {display:flex;flex-direction:column;gap:8px;padding:16px 20px;flex:1}
+.quest-detail h3 {font-size:21px;font-weight:730}
+.quest-description p {font-size:14px;line-height:1.6;color:var(--soft)}
+.quest-description .quest-after {color:var(--green)}
+.quest-rule {color:var(--gold);font-weight:600;font-size:13px}
+.quest-pay {font-size:15px;gap:6px;color:var(--paper)}
+.quest-pay .rpg-icon:not(:first-child) {margin-left:10px}
+.quest-pay b {margin-left:auto;color:var(--green);font-size:13px}
+.quest-description .ember-cta {width:100%;margin-top:auto;font-size:15px;padding:8px 14px}
+.quest-track {color:var(--soft);font-size:13px;padding:7px 0}
+.quest-track[aria-pressed=true],.quest-track:hover {color:var(--gold)}
+.quest-chapters {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:14px;gap:9px;border-top:1px solid var(--line)}
+.quest-chapters button {border-radius:7px;background:#20354c;border:1px solid transparent;display:grid;text-align:left;gap:2px;padding:11px 15px}
+.quest-chapters button[aria-pressed=true] {border-color:var(--gold);background:#3b3940}
+.quest-chapters button:hover {border-color:var(--green)}
+.quest-chapters span {font-size:11px;color:var(--gold)}
+.quest-chapters b {font-size:15px}
+.quest-chapters small {font-size:12px;color:var(--soft)}
+
+.ember-workspace {overflow:hidden}
+.rpg-room-heading {position:relative;overflow:hidden;border-radius:10px;height:114px;margin-bottom:18px;isolation:isolate}
+.rpg-room-heading>.rpg-art {position:absolute;top:50%;left:0;width:100%;aspect-ratio:16/9;transform:translateY(-53%);z-index:-2}
+.rpg-room-heading::after {content:'';position:absolute;inset:0;background:linear-gradient(90deg,#091427f0,#0e234277 52%,transparent);z-index:-1}
+.rpg-room-heading h2 {margin:0;color:var(--paper);font-size:26px;height:100%;padding-left:26px}
+.profession {display:grid;grid-template-columns:minmax(220px,35%) 1fr;background:var(--board);border-radius:13px;color:var(--paper);overflow:hidden;margin-bottom:18px;border:1px solid #b5975c}
+.profession-hero {position:relative;background:url('/office/illustrated/guild.webp') left top/200% 200%;isolation:isolate;display:grid;place-items:center;min-height:335px}
+.profession-hero::after {content:'';position:absolute;inset:0;background:linear-gradient(0deg,#08132655,transparent 36%);pointer-events:none}
+.profession-figure {position:absolute;bottom:9%;width:min(90%,322px);max-height:85%;height:auto;z-index:1;filter:drop-shadow(0 13px 10px #10202d8c)}
+.profession-sheet {padding:21px 25px;display:flex;flex-direction:column;gap:10px}
+.profession-title h3 {font-size:25px;color:var(--paper)}
+.profession-title small {color:var(--gold);font:600 13px/1.2 system-ui}
+.profession-choices {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+.profession-choices button {gap:6px;justify-content:center;border:1px solid var(--line);padding:8px 3px;background:var(--tile);border-radius:8px;font-size:13px;flex-wrap:wrap}
+.profession-choices button:hover,.profession-mode button:hover {border-color:var(--green)}
+.profession-mode button[aria-pressed=true],.profession-choices button[aria-pressed=true] {border-color:var(--gold);background:#4a3d2a;color:#ffdf98}
+.profession-skill {font-size:14px;line-height:1.6}
+.profession-skill b {color:var(--gold);margin-right:6px}
+.profession-sheet p {font-size:13px;line-height:1.48;color:var(--soft)}
+.profession-mode {padding-top:11px;border-top:1px solid var(--line);font-size:13px;flex-wrap:wrap;gap:7px}
+.profession-mode span {margin-right:6px;color:var(--gold);font-weight:650}
+.profession-mode button {padding:5px 11px;border:1px solid var(--line);border-radius:6px}
+@container game (width < 1140px) {
+  .ember-tabs button {font-size:13px;padding:8px 5px;gap:4px}
+  .ember-hud {gap:12px}
+  .ember-world {font-size:13px;gap:6px}
+  .profession-sheet {padding:16px}
+  .profession-choices button {flex-direction:column;gap:2px}
+  .ember-launch-row .ember-party {font-size:12px}
+  .ember-launch-row {gap:6px}
+  .ember-mission {gap:9px}
+  .rpg-guardian {height:33px}
+}
+@container game (width < 935px) {
+  .ember-tabs {display:grid;grid-template-columns:repeat(5,1fr)}
+  .ember-tabs button {font-size:13px;padding-block:9px;white-space:nowrap}
+  .quest-grid {grid-template-columns:minmax(0,1fr)}
+  .quest-map {min-height:0}
+  .quest-detail {border-top:1px solid #96795799;border-left:none}
+  .quest-detail-image {display:none}
+  .quest-description {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px 18px}
+  .quest-description p,.quest-description h3,.quest-rule,.quest-description .ember-kicker {grid-column:1/-1}
+  .quest-description .ember-cta {width:auto}
+  .quest-chapters {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .profession {grid-template-columns:minmax(180px,30%) 1fr}
+  .ember-foe.boss {height:42%}
+}
+@container game (width < 680px) {
+  .ember-brand h1 {font-size:18px}
+  .ember-brand>.rpg-icon {width:36px!important;height:36px!important}
+  .ember-tabs button {font-size:12px}
+  .ember-world {top:12px;right:10px;padding:5px 9px;font-size:12px}
+  .ember-place p {font-size:13px}
+  .ember-mission {gap:8px}
+  .ember-mission strong {font-size:13px}
+  .rpg-guardian {display:none}
+  .ember-foe {height:25%}
+  .ember-foe.small {height:22%}
+  .ember-party-art .ember-recruit {height:54%}
+  .profession {grid-template-columns:minmax(0,1fr)}
+  .profession-hero {min-height:230px}
+  .profession-figure {height:85%;width:auto}
+  .profession-choices button {font-size:12px;line-height:1.35}
+  .profession-title h3 {font-size:22px}
+  .signature {gap:9px;flex-wrap:wrap}
+  .signature select {padding:4px;max-width:110px}
+  .signature-trigger {font-size:13px;gap:6px}
+  .signature-meter {min-width:104px}
+  .signature-meter>div:first-child {flex-wrap:wrap;gap:0}
+  .ember-commands {padding:10px}
+  .ember-end {font-size:12px;gap:4px}
+  .ember-end>.rpg-icon {width:29px!important;height:29px!important}
+  .quest-summary {padding:12px 15px;gap:6px}
+  .quest-summary h2 {font-size:19px}
+  .quest-summary b:first-child {margin-left:0}
+  .quest-map button b {width:28px;height:28px;font-size:13px}
+  .quest-map button span {font-size:11px;padding:3px 6px}
+  .quest-description {padding:13px 14px}
+}
+@container game (width < 500px) {
+  .ember-tabs button {flex-direction:column;gap:3px;line-height:1.3;padding:6px 2px}
+  .ember-tabs button small {position:absolute;top:5px;right:0;background:#203443;color:#afeecf;font-size:10px;padding:1px 2px;border-radius:3px}
+  .ember-world {font-size:11px;right:8px;gap:4px}
+  .ember-world .rpg-icon {width:20px!important;height:20px!important}
+  .ember-panorama {min-height:234px}
+  .ember-foe {right:22%;bottom:11%;height:25%}
+  .ember-foe.small {right:5%;bottom:15%;height:20%}
+  .ember-party-art {left:5%;width:40%;height:31%}
+  .ember-party-art .ember-recruit {margin-right:-14%;height:52%}
+  .ember-party-art .ember-recruit:nth-child(even) {margin-bottom:13%;height:47%}
+  .ember-mission .ember-stars .rpg-icon {width:17px!important;height:17px!important}
+  .ember-mission .ember-stars {gap:1px}
+  .ember-tier button {padding:5px 9px}
+  .ember-launch-row .ember-party {font-size:12px;padding-inline:3px}
+  .ember-launch p,.ember-atlas {font-size:13px}
+  .signature {display:grid;grid-template-columns:1fr auto}
+  .signature-meter {grid-row:2;grid-column:1/-1}
+  .quest-map button span {display:none}
+  .quest-map button[aria-pressed=true] span {display:block}
+  .quest-map button {min-width:41px;min-height:37px;justify-content:center;transform:translate(-50%,-45%)}
+  .quest-map button[aria-pressed=true] {transform:translate(-50%,-30%)}
+  .quest-description .ember-cta {grid-column:1/-1;width:100%;margin-top:6px}
+  .quest-track {grid-column:1/-1}
+  .quest-chapters {padding:9px}
+  .quest-chapters button {padding:9px}
+  .quest-chapters b {font-size:13px}
+  .profession-choices {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .profession-choices button {flex-direction:row}
+  .profession-mode span {flex-basis:100%}
+  .profession-mode button {padding:5px;font-size:12px}
+  .rpg-room-heading {height:83px}
+}
+
+.gear-statline,.gear-slot,.gear-slot>[data-choose-slot] {display:flex;align-items:center;gap:12px}
+.gear-statline {flex-wrap:wrap;color:rgb(var(--c-mute));font-size:14px;justify-content:space-between;margin-bottom:13px}
+.gear-statline b {color:rgb(var(--c-ink2))}
+.gear-doll {display:grid;grid-template-columns:minmax(0,1fr) minmax(200px,32%) minmax(0,1fr);gap:10px}
+.gear-figure {isolation:isolate;position:relative;grid-column:2;grid-row:1/5;background:#162437;display:grid;place-items:center;border-radius:10px;overflow:hidden}
+.gear-figure .gear-backdrop {position:absolute;z-index:-1;inset:0;height:100%;width:auto;aspect-ratio:16/9;left:50%;transform:translateX(-50%);filter:brightness(.66)}
+.gear-figure .gear-standing {width:92%;filter:drop-shadow(0 8px 10px #120e0e90)}
+.gear-figure b {position:absolute;bottom:15px;color:#ffe7b8;font:bold 20px Georgia,serif;text-shadow:0 1px 5px #081726}
+.gear-slot {position:relative;border:1px solid rgb(var(--c-line2));border-radius:10px;min-width:0;gap:0;min-height:94px}
+.gear-slot:hover {background:rgb(var(--c-elev))}
+.gear-slot>[data-choose-slot] {flex:1;padding:11px 12px;text-align:left;min-width:0;align-self:stretch}
+.gear-slot>[data-choose-slot] span:not(.rpg-art) {display:grid;gap:2px;min-width:0}
+.gear-slot>[data-choose-slot] b {margin-left:auto;font-size:18px}
+.gear-slot strong {color:rgb(var(--c-ink2));line-height:1.35;overflow-wrap:anywhere}
+.gear-slot small {font-size:12px;color:rgb(var(--c-mute2))}
+.gear-icon {border:1px solid;border-radius:7px;background-color:#17243be8;box-shadow:inset 0 0 14px #0003}
+.gear-empty {width:46px;filter:grayscale(1);opacity:.34}
+.gear-takeoff {margin-right:8px;border:1px solid rgb(var(--c-line2));border-radius:7px;padding:6px 10px;font-size:12px}
+.gear-info {flex:1 1 240px;min-width:0;white-space:normal;overflow-wrap:anywhere;font-size:14px;line-height:1.7}
+.ember-workspace [data-enh-row] {padding:9px 13px;min-width:0;flex-shrink:0}
+.ember-workspace [data-enh-row]>button {font-size:13px;line-height:1.35;min-width:32px}
+.gear-compare {padding:5px 10px;border:1px solid rgb(var(--c-line2));border-radius:6px}
+.gear-compare[aria-expanded=true] {background:rgb(var(--c-ink));color:rgb(var(--c-invink))}
+.gear-comparison {border-top:1px solid rgb(var(--c-line2));padding-top:10px;flex-basis:100%;min-width:0}
+.gear-comparison>span {font-weight:650;font-size:13px}
+.gear-comparison>div {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(115px,100%),1fr));gap:6px;margin-top:8px}
+.gear-comparison>div>div {display:flex;flex-direction:column;line-height:1.6;background:rgb(var(--c-elev));border-radius:5px;padding:5px 9px}
+.gear-comparison small {font-size:12px}
+.gear-comparison b {font-size:13px}
+.gear-comparison [data-delta=up] {color:#087749}
+.gear-comparison [data-delta=down] {color:#b33624}
+.dark .gear-comparison [data-delta=up] {color:#89e0a1}
+.dark .gear-comparison [data-delta=down] {color:#ffa484}
+@container game (width < 970px) {
+  .gear-doll {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .gear-figure {grid-column:1/-1;grid-row:1;height:236px}
+  .gear-figure .gear-backdrop {width:100%;height:auto;top:50%;transform:translate(-50%,-50%);min-height:100%}
+  .gear-figure .gear-standing {height:194px;width:auto}
+  .gear-slot {grid-column:auto!important;grid-row:auto!important;flex-wrap:wrap}
+  .gear-slot .gear-takeoff{margin-left:8px}
+}
+@container game (width < 600px) {
+  .gear-statline {gap:8px;font-size:13px}
+  .gear-slot>[data-choose-slot] {flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:5px;flex-basis:100%;padding:8px 6px}
+  .gear-slot>[data-choose-slot] b {display:none}
+  .gear-takeoff {margin:0 auto 8px!important}
+  .gear-info {flex-basis:calc(100% - 110px);font-size:13px}
+  .ember-workspace [data-enh-row] {padding:8px}
+}
+
+.skill-thumb {width:24px;border:1px solid #ffdf9344;border-radius:5px}
+.skill-book {font-size:14px}
+.skill-book>header,.skill-lines header,.skill-lines article>div:first-child,.skill-select,.skill-select strong {display:flex;align-items:center;gap:9px}
+.skill-book>header {justify-content:space-between;flex-wrap:wrap;gap:8px;margin:0 0 16px}
+.skill-book>header b {font-weight:600;display:flex;align-items:center;gap:10px}
+.skill-book>header strong {background:var(--board);color:var(--gold);border-radius:8px;padding:4px 12px;font-size:18px}
+.skill-lines {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.skill-lines section {align-self:start;min-width:0;background:var(--board);border:1px solid var(--line);border-radius:11px;padding:10px;color:var(--paper)}
+.skill-lines header {padding:1px 3px 9px}
+.skill-lines h3 {font-size:16px;font-weight:700}
+.skill-lines small {font-size:12px;color:var(--soft);line-height:1.45}
+.skill-lines header small,.skill-select small {margin-left:auto}
+.skill-lines article {background:var(--tile);border:1px solid transparent;border-radius:8px}
+.skill-lines article+article {margin-top:7px}
+.skill-lines article:hover,.skill-lines article[data-selected=true] {border-color:var(--gold)}
+.skill-lines article[data-locked=true] {background:#101f32}
+.skill-lines [data-locked=true] .skill-thumb {filter:grayscale(.6);opacity:.75}
+.skill-select {padding:9px 0 9px 8px;text-align:left;flex:1;min-width:0}
+.skill-select .skill-thumb {width:44px}
+.skill-select>span:last-child {flex:1;min-width:0;overflow-wrap:anywhere}
+.skill-select strong {gap:5px;flex-wrap:wrap;font-weight:650;line-height:1.5}
+.skill-select strong small {font-weight:500}
+.skill-add {align-self:stretch;width:38px;border-left:1px solid var(--line);font-size:19px;color:var(--gold);border-radius:0 7px 7px 0}
+.skill-add:not(:disabled):hover {background:var(--gold);color:var(--sea)}
+.skill-add:disabled {color:#91a2b5}
+.skill-info {border-top:1px solid var(--line);padding:10px;font-size:13px;line-height:1.55}
+.skill-info small {display:block;margin-top:4px;color:var(--green)}
+.skill-info p:last-child {margin-top:4px;color:var(--gold)}
+@container game (width < 1115px) {
+  .skill-lines {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container game (width < 600px) {
+  .skill-lines {grid-template-columns:minmax(0,1fr)}
+  .skill-lines .skill-add {width:52px}
+}

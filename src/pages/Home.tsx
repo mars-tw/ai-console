@@ -1,31 +1,41 @@
 /* eslint-disable react-refresh/only-export-components -- 新手路由與搜尋規則需有聚焦單元測試 */
+import { isPreview } from '@/lib/preview'
+import type { OfficeList } from '@/lib/officeList'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { ConversationDetail, ConversationSummary, IndexData } from '@/types/data'
-import AskAI from '@/components/AskAI'
-import AISetup, { SetupWelcome } from '@/components/AISetup'
-import type { AIConnection } from '@/components/AISetup'
-import type { AskPreflightState, AskSession, AskSubmitPlan, LocalSetupInfo } from '@/components/AskAI'
-import { askBlockMessage, askPreflight, localModels, pickSetupLocal, planAskSubmit, shouldRestoreDraft } from '@/components/AskAI'
+import { SetupWelcome } from '@/components/SetupWelcome'
+import ConnectionCenter from '@/components/ConnectionCenter'
+import type { Destination } from '@/lib/connectivity'
+import type { AIConnection, SetupPath } from '@/components/AISetup'
+import type { AskPreflightState, AskSession, AskSubmitPlan, LocalSetupInfo } from '@/lib/askSession'
+import { switchAskConnection, askBlockMessage, askPreflight, localModels, pickSetupLocal, planAskSubmit, shouldRestoreDraft } from '@/lib/askSession'
 import { chatContext, nextChatModel, pickChatAnswer, retryChatHistory } from '@/lib/chatResponse'
-import Console from '@/components/Console'
-import DevSpaceConsole from '@/components/DevSpaceConsole'
-import OpenCodePanel from '@/components/OpenCodePanel'
-import ConversationSync from '@/components/ConversationSync'
-import Office from '@/components/Office'
-import WorkMindMapView from '@/components/WorkMindMapView'
-import QuickDispatch from '@/components/QuickDispatch'
-import ContinueWorkDialog from '@/components/ContinueWorkDialog'
 import { canOpenContinueWork } from '@/lib/continuationHelp'
-import SkillCenter from '@/components/SkillCenter'
 import { t, useLang } from '@/i18n'
 import LangSwitch from '@/components/LangSwitch'
+import StationIcon from '@/components/StationIcon'
 import { createDevSpaceDraft, prepareDevSpaceConversationDraft } from '@/lib/devspace'
 import type { DevSpaceConversationPreparation, DevSpaceDraft } from '@/lib/devspace'
 import { initialWorkbenchView, isConversationWorkbench } from '@/lib/workbenchView'
 import type { WorkbenchView } from '@/lib/workbenchView'
 
+const AISetup = lazy(() => import('@/components/AISetup'))
+const AskAI = lazy(() => import('@/components/AskAI'))
 const Adventure = lazy(() => import('@/components/Adventure'))
+const Console = lazy(() => import('@/components/Console'))
+const DevSpaceConsole = lazy(() => import('@/components/DevSpaceConsole'))
+const OpenCodePanel = lazy(() => import('@/components/OpenCodePanel'))
+const ConversationSync = lazy(() => import('@/components/ConversationSync'))
+const Office = lazy(() => import('@/components/Office'))
+const WorkMindMapView = lazy(() => import('@/components/WorkMindMapView'))
+const QuickDispatch = lazy(() => import('@/components/QuickDispatch'))
+const ContinueWorkDialog = lazy(() => import('@/components/ContinueWorkDialog'))
+const SkillCenter = lazy(() => import('@/components/SkillCenter'))
+
+function PaneLoader() {
+  return <p className="p-6 text-sm text-mute2" role="status">{t('正在載入功能…')}</p>
+}
 
 // Keep the game entry visible when opening a deep link in a narrow window.
 function revealGameTab(button: HTMLButtonElement | null) {
@@ -147,7 +157,7 @@ export function persistSelectedConversation(
 }
 
 function canDeleteFromConsole(c: ConversationSummary): boolean {
-  return !c.readOnly && !SOURCE_MANAGED_DELETE_TOOLS.has(c.tool)
+  return !isPreview() && !c.readOnly && !SOURCE_MANAGED_DELETE_TOOLS.has(c.tool)
 }
 
 const TAIL_ERROR_TEXT: Record<string, string> = {
@@ -529,6 +539,16 @@ export default function Home({ onViewChange }: { onViewChange?: (view: Workbench
    * 工作內容與專案只留在本次執行期間；模型沿用既有的偏好設定，不另存 prompt。
    */
   const [devSpaceDraft, setDevSpaceDraft] = useState<DevSpaceDraft>(() => createDevSpaceDraft())
+  const [setupPath, setSetupPath] = useState<SetupPath | undefined>(undefined)
+  const [officeBrief, setOfficeBrief] = useState('')
+  const [officeHidden, setOfficeHidden] = useState(false)
+  const [officeList, setOfficeList] = useState<OfficeList>()
+  const [focusRecord, setFocusRecord] = useState<string | null>(null)
+  const inspectRecord = (id: string) => {
+    setFocusRecord(id)
+    setViewMode('console')
+    if (narrow) setOverlayDismissed(true)
+  }
   const [syncOpen, setSyncOpen] = useState(false)
   /** 從哪一份對話按「去設定 AI」進來的。設定完要回得去，而且中途不清任何草稿。 */
   const [setupOrigin, setSetupOrigin] = useState<string | null>(null)
@@ -668,7 +688,7 @@ export default function Home({ onViewChange }: { onViewChange?: (view: Workbench
   }, [])
 
   useEffect(() => {
-    if (viewMode === 'mindmap') return
+    if (viewMode === 'mindmap' || viewMode === 'connections') return
     const controller = new AbortController()
     checkApi(controller.signal)
     const timer = setInterval(() => checkApi(controller.signal), 20000)
@@ -691,7 +711,7 @@ export default function Home({ onViewChange }: { onViewChange?: (view: Workbench
   }, [])
 
   useEffect(() => {
-    if (viewMode === 'mindmap') return
+    if (viewMode === 'mindmap' || viewMode === 'connections' || isPreview()) return
     const controller = new AbortController()
     void refreshLocalSetup(controller.signal)
     return () => controller.abort()
@@ -729,7 +749,7 @@ export default function Home({ onViewChange }: { onViewChange?: (view: Workbench
       selectConversation(plan.conversationId)
       return
     }
-    setAskSession(current => ({ ...current, connectionId: connection?.id, connectionModels: connection?.models, model: connection?.model || setupReturnModel('auto', localModel) }))
+    setAskSession(current => switchAskConnection(current, { connectionId: connection?.id, connectionModels: connection?.models, model: connection?.model || setupReturnModel('auto', localModel) }))
     setViewMode('ask')
   }
 
@@ -765,12 +785,30 @@ export default function Home({ onViewChange }: { onViewChange?: (view: Workbench
   keyActions.current = { sidebarOpen, setSidebarOpen, setViewMode }
 
   useEffect(() => {
+    if (!isPreview()) return
+    const bridge = (window as Window & {
+      acPreview?: { onSelectView: (open: (view: 'office'|'rpg') => void) => () => void }
+    }).acPreview
+    return bridge?.onSelectView(view => {
+      setSyncOpen(false)
+      setOverlayDismissed(true)
+      setViewMode(view)
+    })
+  }, [])
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const a = keyActions.current
       const el = e.target as HTMLElement | null
       const typing = !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA'
         || el.tagName === 'SELECT' || el.isContentEditable)
       if (e.ctrlKey || e.metaKey) {
+        if (e.key.toLowerCase() === 'k') {
+          e.preventDefault()
+          a.setViewMode('connections')
+          requestAnimationFrame(() => document.getElementById('feature-search')?.focus())
+          return
+        }
         if (e.key >= '1' && e.key <= '6') {
           e.preventDefault()
           a.setViewMode((['list', 'ask', 'console', 'office', 'rpg', 'skills'] as const)[Number(e.key) - 1])
@@ -782,6 +820,8 @@ export default function Home({ onViewChange }: { onViewChange?: (view: Workbench
       if (typing) return
       if (e.key === '/') {
         e.preventDefault()
+        const features = document.getElementById('feature-search')
+        if (features) { features.focus(); return }
         // 已經在畫面上就直接聚焦，不要繞一圈
         if (searchRef.current) { searchRef.current.focus(); return }
         a.setSidebarOpen(true)
@@ -805,7 +845,7 @@ export default function Home({ onViewChange }: { onViewChange?: (view: Workbench
    * 把舊查詢的結果蓋在新查詢上面。
    */
   useEffect(() => {
-    if (viewMode === 'mindmap') return
+    if (viewMode === 'mindmap' || viewMode === 'connections') return
     const q = search.trim()
     setContentHits([])
     setContentTruncated(false)
@@ -865,7 +905,7 @@ export default function Home({ onViewChange }: { onViewChange?: (view: Workbench
 
   // 每 60 秒輪詢索引與即時狀態（自動化每 15 分鐘會刷新磁碟上的資料）
   useEffect(() => {
-    if (viewMode === 'mindmap') return
+    if (viewMode === 'mindmap' || viewMode === 'connections') return
     const controller = new AbortController()
     const timer = setInterval(() => {
       reloadIndex(controller.signal)
@@ -1168,7 +1208,7 @@ export default function Home({ onViewChange }: { onViewChange?: (view: Workbench
 
 
   useEffect(() => {
-    if (viewMode === 'mindmap') return
+    if (viewMode === 'mindmap' || viewMode === 'connections') return
     const controller = new AbortController()
     fetch('/data/index.json', { cache: 'no-cache', signal: controller.signal })
       .then((r) => {
@@ -1195,8 +1235,9 @@ export default function Home({ onViewChange }: { onViewChange?: (view: Workbench
    * 那個現象沒有任何錯誤訊息，只會讓人覺得「這程式怪怪的」。
    */
   const selectedHasMessages = selected?.hasMessages ?? false
+  const detailKey = selected?.detailKey && /^d-[a-f0-9]{64}$/.test(selected.detailKey) ? selected.detailKey : selectedId
   useEffect(() => {
-    if (viewMode === 'mindmap') return
+    if (viewMode !== 'list') return
     if (!selected) return
     // 這裡不再重寫 ac_selected：唯一的寫入點是 selectConversation。
     // 兩個地方都寫，回首頁清掉之後索引一重載又被這個 effect 寫回去。
@@ -1206,12 +1247,13 @@ export default function Home({ onViewChange }: { onViewChange?: (view: Workbench
 
     const load = async () => {
       try {
-        const response = await fetch(`/data/conv/${selected.id}.json`, {
+        const response = await fetch(`/data/conv/${encodeURIComponent(detailKey || selected.id)}.json`, {
           signal: controller.signal,
           cache: 'no-cache',
         })
         if (!response.ok) throw new Error(`HTTP ${response.status}`)
         const exported = await response.json() as ConversationDetail
+        if (exported.id !== selected.id) throw new Error('Conversation reference changed')
         if (!exported.truncated) {
           if (!controller.signal.aborted) setDetail(exported)
           return
@@ -1257,7 +1299,7 @@ export default function Home({ onViewChange }: { onViewChange?: (view: Workbench
     return () => controller.abort()
     // selected 只在 id 或 hasMessages 變的時候才需要重載；見上面的說明。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId, selectedHasMessages, viewMode])
+  }, [selectedId, selectedHasMessages, detailKey, viewMode])
 
   /**
    * 「一週未使用」的基準時刻。
@@ -1448,8 +1490,32 @@ export default function Home({ onViewChange }: { onViewChange?: (view: Workbench
    * 「回首頁」擠進去等於做了一個找不到的出口。它也放在側欄浮層外面 ——
    * 手機把對話清單拉開時，那層浮層蓋住主區的左邊 320px。
    */
+  const openFeature = (target: Exclude<Destination, 'remote'>) => {
+    setFocusRecord(null)
+    setSyncOpen(target === 'sync')
+    if (narrow) setOverlayDismissed(true)
+    if (target === 'sync') { setViewMode('list'); return }
+    if (target === 'list') { setViewMode('list'); if (index) setSidebarOpenForList(); else setSyncOpen(true); return }
+    if (target === 'tools' || target === 'cloud') {
+      setSetupOrigin(null)
+      setSetupPath(target === 'tools' ? 'installed' : 'cloud')
+      setViewMode('setup')
+      return
+    }
+    setViewMode(target)
+  }
+  function setSidebarOpenForList() {
+    setSidebarPref(previous => ({ ...previous, list: true }))
+    setOverlayDismissed(false)
+    requestAnimationFrame(() => searchRef.current?.focus())
+  }
+  const officeNavigation = {
+    hidden: officeHidden, setHidden: setOfficeHidden, list: officeList, setList: setOfficeList,
+    draft: officeBrief, setDraft: setOfficeBrief, existingBrief: !!devSpaceDraft.instructions.trim(),
+    onOpen: openFeature, onInspect: inspectRecord,
+  }
   const homeBar = (
-    <div className="z-30 flex flex-none items-center gap-2 border-b border-line bg-panel px-3 py-1.5">
+    <div className="z-30 flex flex-none flex-wrap items-center gap-2 border-b border-line bg-panel px-3 py-1.5">
       <button
         type="button"
         className="flex-none rounded-md border border-line px-3 py-1 text-xs font-medium text-ink2 hover:bg-elev focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
@@ -1457,6 +1523,11 @@ export default function Home({ onViewChange }: { onViewChange?: (view: Workbench
         aria-label={t('回首頁／開始新任務')}
       >
         🏠 {t('回首頁／開始新任務')}
+      </button>
+      <button type="button" aria-pressed={viewMode === 'connections'} aria-keyshortcuts="Control+k Meta+k"
+        className={`flex-none rounded-md border border-line px-3 py-1 text-xs font-medium ${viewMode === 'connections' ? 'bg-ink text-invink' : 'text-ink2 hover:bg-elev'}`}
+        onClick={() => { setViewMode('connections'); if (narrow) setOverlayDismissed(true) }}>
+        {t('連線與功能')} <span className="ml-1 hidden font-mono opacity-80 sm:inline">Ctrl K</span>
       </button>
       {setupOrigin && (
         <button
@@ -1472,24 +1543,25 @@ export default function Home({ onViewChange }: { onViewChange?: (view: Workbench
   )
 
   const tabs = (
-    <div className="flex flex-none items-center gap-1 overflow-x-auto whitespace-nowrap border-b border-line px-3 py-1.5">
+    <div className="workbench-tabs flex flex-none items-center gap-1 overflow-x-auto whitespace-nowrap border-b border-line px-3 py-1.5">
       {([
         ['setup', t('🔌 接入 AI')],
-        ['list', t('📋 對話')], ['ask', t('💬 問 AI')], ['console', t('📚 舊派工紀錄')],
+        ['list', t('📋 對話')], ['ask', t('💬 問 AI')],
         ['devspace', t('💬 ChatGPT 執行')],
-        ['opencode', 'OpenCode'],
+        ['opencode', 'OpenCode'], ['skills', t('🧩 AI 技能')],
         ['mindmap', lang === 'en' ? '🧠 Work mind map' : '🧠 工作心智圖'],
-        ['office', t('🎮 辦公室')], ['rpg', t('⚔️ 冒險')],
-        ['skills', t('🧩 AI 技能')],
+        ['console', t('📚 舊派工紀錄')], ['office', t('🎮 辦公室')], ['rpg', t('⚔️ 冒險')],
       ] as const).map(([m, label]) => (
         <button
           key={m}
-          ref={m === 'rpg' && viewMode === m ? revealGameTab : undefined}
+          data-app-view={m} aria-label={label}
+          ref={(m === 'rpg' || m === 'office') && viewMode === m ? revealGameTab : undefined}
           aria-pressed={viewMode === m}
           className={`flex-none rounded-md px-2 py-1 text-xs ${viewMode === m ? 'bg-ink text-invink' : 'text-mute2 hover:bg-elev'}`}
-          onClick={() => setViewMode(m)}
+          onClick={() => { setFocusRecord(null); setViewMode(m) }}
         >
-          {label}
+          <StationIcon name={m} size={18} />
+          {label.replace(/^[^A-Za-z\u3400-\u9FFF]+/u, '')}
         </button>
       ))}
       <LangSwitch />
@@ -1501,29 +1573,30 @@ export default function Home({ onViewChange }: { onViewChange?: (view: Workbench
       {homeBar}
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
         {tabs}
-        {viewMode === 'setup' ? (
-          <AISetup onStartChat={startSetupChat} />
+        <Suspense fallback={<PaneLoader />}>
+        {viewMode === 'connections' ? (
+          <ConnectionCenter onOpen={openFeature} />
+        ) : viewMode === 'setup' ? (
+          <AISetup onStartChat={startSetupChat} initialPath={setupPath} />
         ) : viewMode === 'ask' ? (
-          <AskAI session={askSession} onSessionChange={setAskSession} onSetup={() => setViewMode('setup')} />
+          <AskAI session={askSession} onSessionChange={setAskSession} onSetup={() => { setSetupPath(isPreview() ? 'cloud' : undefined); setViewMode('setup') }} />
         ) : viewMode === 'console' ? (
           <Console
-            draft={consoleDraft}
+            focusRecord={focusRecord} draft={consoleDraft}
             onDraftChange={setConsoleDraft}
             onPrepareConversation={prepareChatGPTConversation}
-            onSetup={() => setViewMode('setup')}
+            onSetup={() => { setSetupPath(isPreview() ? 'cloud' : undefined); setViewMode('setup') }}
           />
         ) : viewMode === 'devspace' ? (
           <DevSpaceConsole draft={devSpaceDraft} onDraftChange={setDevSpaceDraft} />
         ) : viewMode === 'opencode' ? (
-          <OpenCodePanel />
+          <OpenCodePanel draftWorkspace={devSpaceDraft.workspace} onOffice={() => openFeature('office')} />
         ) : viewMode === 'mindmap' ? (
-          <WorkMindMapView />
+          <WorkMindMapView onInspect={inspectRecord} onOffice={() => openFeature('office')} />
         ) : viewMode === 'office' ? (
-          <Office tools={liveTools ?? {}} projects={[]} conversations={[]} onDispatch={openContinueWork} onPrepareConversation={prepareChatGPTConversation} busyId="" />
+          <Office {...officeNavigation} tools={liveTools ?? {}} projects={[]} conversations={[]} onDispatch={openContinueWork} onPrepareConversation={prepareChatGPTConversation} busyId="" />
         ) : viewMode === 'rpg' ? (
-          <Suspense fallback={<div className="p-5 text-sm text-mute" role="status">{lang === 'en' ? 'Loading adventure…' : '載入冒險中…'}</div>}>
-            <Adventure tools={liveTools ?? {}} />
-          </Suspense>
+          <Adventure tools={liveTools ?? {}} />
         ) : viewMode === 'skills' ? (
           <SkillCenter onOpenSetup={() => { setSetupOrigin(null); setViewMode('setup') }} />
         ) : (
@@ -1550,6 +1623,7 @@ export default function Home({ onViewChange }: { onViewChange?: (view: Workbench
             </div>
           )
         )}
+        </Suspense>
       </main>
     </div>
   )
@@ -1929,25 +2003,28 @@ export default function Home({ onViewChange }: { onViewChange?: (view: Workbench
             它會跟著內容一起捲走，等於沒有浮動。 */}
         <main className="relative flex min-w-0 flex-1 flex-col">
           {tabs}
-          {viewMode === 'setup' ? (
-            <AISetup onStartChat={startSetupChat} />
+          <Suspense fallback={<PaneLoader />}>
+          {viewMode === 'connections' ? (
+            <ConnectionCenter onOpen={openFeature} />
+          ) : viewMode === 'setup' ? (
+            <AISetup onStartChat={startSetupChat} initialPath={setupPath} />
           ) : viewMode === 'ask' ? (
-            <AskAI session={askSession} onSessionChange={setAskSession} onSetup={() => setViewMode('setup')} />
+            <AskAI session={askSession} onSessionChange={setAskSession} onSetup={() => { setSetupPath(isPreview() ? 'cloud' : undefined); setViewMode('setup') }} />
           ) : viewMode === 'console' ? (
             <Console
-              draft={consoleDraft}
+              focusRecord={focusRecord} draft={consoleDraft}
               onDraftChange={setConsoleDraft}
               onPrepareConversation={prepareChatGPTConversation}
-              onSetup={() => setViewMode('setup')}
+              onSetup={() => { setSetupPath(isPreview() ? 'cloud' : undefined); setViewMode('setup') }}
             />
           ) : viewMode === 'devspace' ? (
             <DevSpaceConsole draft={devSpaceDraft} onDraftChange={setDevSpaceDraft} />
           ) : viewMode === 'opencode' ? (
-            <OpenCodePanel />
+            <OpenCodePanel draftWorkspace={devSpaceDraft.workspace} onOffice={() => openFeature('office')} />
           ) : viewMode === 'mindmap' ? (
-            <WorkMindMapView />
+            <WorkMindMapView onInspect={inspectRecord} onOffice={() => openFeature('office')} />
           ) : viewMode === 'office' ? (
-            <Office
+            <Office {...officeNavigation}
               tools={liveTools ?? index.tools}
               projects={index.projects}
               conversations={index.conversations}
@@ -1956,9 +2033,7 @@ export default function Home({ onViewChange }: { onViewChange?: (view: Workbench
               busyId=""
             />
           ) : viewMode === 'rpg' ? (
-            <Suspense fallback={<div className="p-5 text-sm text-mute" role="status">{lang === 'en' ? 'Loading adventure…' : '載入冒險中…'}</div>}>
-              <Adventure tools={liveTools ?? index.tools} />
-            </Suspense>
+            <Adventure tools={liveTools ?? index.tools} />
           ) : viewMode === 'skills' ? (
             <SkillCenter onOpenSetup={() => { setSetupOrigin(null); setViewMode('setup') }} />
           ) : syncOpen ? (
@@ -2144,6 +2219,14 @@ export default function Home({ onViewChange }: { onViewChange?: (view: Workbench
                 {/* ── 地端續聊 ── */}
                 {apiOk && (
                   <div className="mx-auto w-full max-w-3xl px-5 pb-4 pt-3">
+                    {isPreview() ? (
+                      <div className="flex flex-wrap items-center gap-3 text-sm">
+                        <button type="button" className="rounded-md border border-line2 px-3 py-2 hover:bg-elev" onClick={() => setViewMode('ask')}>
+                          {lang === 'en' ? 'Open Ask AI' : '前往問 AI'}
+                        </button>
+                        <p className="text-xs text-mute2">{lang === 'en' ? 'This conversation stays here. No messages will be copied.' : '這份對話留在原處，不會自動帶到問答服務。'}</p>
+                      </div>
+                    ) : <>
                     <div className="mb-2 flex items-center gap-2">
                       <span className="text-sm font-medium">{t('💬 用地端模型接續')}</span>
                       <select
@@ -2286,6 +2369,7 @@ export default function Home({ onViewChange }: { onViewChange?: (view: Workbench
                         {chatBusy ? '…' : t('送出')}
                       </button>
                     </div>
+                    </>}
                     {/* 問問題與交工作是兩個不同意圖。QuickDispatch 有自己的工作草稿，
                         不會把上面還沒送出的問題當成可執行工單。 */}
                     {!selected?.readOnly && <QuickDispatch
@@ -2305,6 +2389,7 @@ export default function Home({ onViewChange }: { onViewChange?: (view: Workbench
               </div>
             </>
           )}
+          </Suspense>
         </main>
       </div>
 
@@ -2314,8 +2399,8 @@ export default function Home({ onViewChange }: { onViewChange?: (view: Workbench
           {toast}
         </div>
       )}
-      {continueTarget && !isConversationWorkbench(viewMode) && (
-        <ContinueWorkDialog
+      {continueTarget && viewMode !== 'connections' && !isConversationWorkbench(viewMode) && (
+        <Suspense fallback={<PaneLoader />}><ContinueWorkDialog
           key={continueTarget.id}
           open
           conversation={continueTarget}
@@ -2329,9 +2414,9 @@ export default function Home({ onViewChange }: { onViewChange?: (view: Workbench
           detailLoading={detailLoading && selectedId === continueTarget.id}
           detailForId={selectedId}
           detailTailError={selectedId === continueTarget.id ? detailTailError : ''}
-        />
+        /></Suspense>
       )}
-      {viewMode !== 'mindmap' && <footer className="flex flex-none items-center gap-4 overflow-x-auto border-t border-line px-4 py-1.5 text-xs">
+      {viewMode !== 'mindmap' && viewMode !== 'connections' && <footer className="flex flex-none items-center gap-4 overflow-x-auto border-t border-line px-4 py-1.5 text-xs">
         {Object.entries(liveTools ?? index.tools).map(([key, tool]) => (
           <span key={key} className="flex flex-none items-center gap-1.5" title={tool.evidence || tool.role}>
             <span className={`inline-block h-2 w-2 rounded-full ${STATUS_DOT[tool.status] || STATUS_DOT.unknown}`} />

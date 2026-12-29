@@ -396,6 +396,14 @@ class DevSpaceConsole:
         return self._child
 
     @_guard
+    def summary(self) -> dict:
+        """Read a minimal local snapshot without invoking the CLI or daemon."""
+        cfg = self._config()
+        return {"ok": True, "installed": self._cli() is not None,
+                "configured": cfg["configured"], "roots": len(cfg["allowed"]),
+                "running": self._health(cfg)}
+
+    @_guard
     def status(self) -> dict:
         cfg = self._config()
         cli = self._cli()
@@ -489,6 +497,17 @@ class DevSpaceConsole:
             raise _Failure("INVALID_INPUT", "請提供有效的操作內容。")
         return body
 
+    @_guard
+    def check_workspace(self, body: dict) -> dict:
+        """Revalidate at the time of use. Never return a path or create a job."""
+        if set(self._body(body)) != {"cwd"}:
+            raise _Failure("INVALID_INPUT", "請只提供專案資料夾。")
+        cfg = self._config()
+        if not cfg["configured"]:
+            raise _Failure("NOT_CONFIGURED", "請先完成 DevSpace 設定。")
+        self._cwd(body, cfg)
+        return {"ok": True}
+
     def _cwd(self, body: dict, cfg: dict) -> Path:
         value = body.get("cwd")
         if not isinstance(value, str) or not value.strip() or len(value) > 4096 or "\x00" in value:
@@ -512,8 +531,18 @@ class DevSpaceConsole:
             except (OSError, subprocess.TimeoutExpired):
                 raise _Failure("WORKSPACE_CHECK_FAILED", "無法確認 Git 專案範圍，請稍後再試。")
             if result.returncode == 0:
-                path = Path(result.stdout.strip()).resolve()
-                self._assert_root(path, cfg)
+                root = Path(result.stdout.rstrip("\r\n"))
+                if not root.is_absolute():
+                    raise _Failure("WORKSPACE_CHECK_FAILED", "無法確認 Git 專案範圍，請稍後再試。")
+                root = root.resolve()
+                self._assert_root(root, cfg)
+                if root != path and root not in path.parents:
+                    raise _Failure("WORKSPACE_CHECK_FAILED", "無法確認 Git 專案範圍，請稍後再試。")
+                return root
+        # A missing CLI or a failed rev-parse is not proof that this is an
+        # ordinary folder. Do not approve a nested repository we cannot verify.
+        if any((folder / ".git").exists() for folder in (path, *path.parents)):
+            raise _Failure("WORKSPACE_CHECK_FAILED", "無法確認 Git 專案範圍，請檢查 Git 與目錄權限。")
         return path
 
     @staticmethod

@@ -1,7 +1,8 @@
 {
   "name": "ai-console",
   "private": true,
-  "version": "1.10.1",
+  "version": "2.0.0",
+  "releaseChannel": "candidate",
   "description": "AI 控制台 - 跨工具對話與派工中心",
   "main": "electron/main.cjs",
   "type": "module",
@@ -17,7 +18,10 @@
     "test:py": "python -m unittest discover -s server/tests",
     "preview": "vite preview",
     "app": "electron .",
-    "pack": "node scripts/package.mjs"
+    "pack": "node scripts/package.mjs",
+    "check:platform": "node scripts/check-platform.mjs",
+    "test:desktop": "node --test scripts/preview.test.cjs scripts/check-platform.test.mjs",
+    "verify:assets": "node scripts/verify-assets.mjs"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",
@@ -27,7 +31,6 @@
     "qrcode": "^1.5.4",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "react-router": "^7.6.1",
     "tailwind-merge": "^3.4.0",
     "three": "^0.185.1"
   },
@@ -41,6 +44,8 @@
     "autoprefixer": "^10.4.23",
     "electron": "^43.4.0",
     "electron-packager": "^17.1.2",
+    "es-module-lexer": "2.3.2",
+    "esbuild": "0.27.2",
     "eslint": "^9.39.1",
     "eslint-plugin-react-hooks": "^7.0.1",
     "eslint-plugin-react-refresh": "^0.4.24",

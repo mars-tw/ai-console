@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import './code-room.css'
 import { t, useLang } from '@/i18n'
 import { DEVSPACE_MODELS, isDevSpaceModel, readDevSpaceModel, saveDevSpaceModel, withinDevSpaceRoots } from '@/lib/devspace'
 import type { DevSpaceModel } from '@/lib/devspace'
@@ -38,8 +39,8 @@ function connectionProblem(issue: OpenCodeConnectionIssue): string {
   }
 }
 
-export default function OpenCodePanel() {
-  useLang()
+export default function OpenCodePanel({ draftWorkspace, onOffice }: { draftWorkspace?: string | null; onOffice?: () => void }) {
+  const en = useLang() === 'en'
   const api = window.acOpenCode
   const [status, setStatus] = useState<OpenCodeDesktopStatus | null>(null)
   const [workspace, setWorkspace] = useState<string | null>(null)
@@ -52,7 +53,7 @@ export default function OpenCodePanel() {
   const mounted = useRef(false)
   const actionRunning = useRef(false)
   const active = !!status?.running || !!status?.starting
-  const cwd = (active ? status?.cwd : null) ?? workspace ?? status?.allowedRoots[0] ?? ''
+  const cwd = active ? status?.cwd ?? '' : workspace ?? ''
   const selectedModel = active ? status!.model : model
   const allowed = !!status && withinDevSpaceRoots(cwd, status.allowedRoots)
   const prepared = !!api && !statusError && !!status?.installed && status.configured && status.bridgeReady
@@ -137,7 +138,7 @@ export default function OpenCodePanel() {
     } catch { if (mounted.current) setError('無法開啟資料夾選擇器，請直接輸入完整路徑。') }
   }
 
-  return <section aria-labelledby="opencode-heading" className="min-h-0 flex-1 overflow-y-auto bg-app">
+  return <section aria-labelledby="opencode-heading" className="code-room min-h-0 flex-1 overflow-y-auto bg-app">
     <div className="mx-auto max-w-5xl px-4 py-6 sm:px-6 lg:px-8">
       <header className="mb-7 flex flex-wrap items-start justify-between gap-4">
         <div>
@@ -145,9 +146,23 @@ export default function OpenCodePanel() {
           <h1 id="opencode-heading" className="text-2xl font-semibold tracking-tight">{t('OpenCode 對話')}</h1>
           <p className="mt-2 max-w-xl text-sm leading-relaxed text-mute2">{t('選擇專案後開啟 OpenCode，一邊對話，一邊透過 DevSpace 讀寫檔案。')}</p>
         </div>
-        <button type="button" className={button} disabled={!api || !!busy} onClick={() => setRevision(value => value + 1)}>{t('重新整理狀態')}</button>
+        <div className="code-actions">
+          <button type="button" className={button} disabled={!api || !!busy} onClick={() => setRevision(value => value + 1)}>{t('重新整理狀態')}</button>
+          {onOffice && <button type="button" className={button} onClick={onOffice}>{en ? 'Go to studio' : '回到辦公室'} ↗</button>}
+        </div>
       </header>
 
+      <ol className="code-readiness" aria-label={en ? 'Workspace setup' : '工作臺準備狀態'}>
+        {[
+          { ok: !statusError && status?.configured && status.bridgeReady && status?.devspaceService === 'reachable', label: en ? 'Local bridge' : '本機橋接' },
+          { ok: !statusError && allowed, label: en ? 'Approved folder' : '專案目錄' },
+          { ok: !statusError && status?.authorization === 'authorized', label: en ? 'Owner consent' : '擁有者授權' },
+          { ok: !statusError && status?.mcp === 'connected', label: en ? 'Live MCP' : 'MCP 連線' },
+        ].map((part, i) => <li key={part.label} data-ready={!!part.ok}>
+          <span aria-hidden>{part.ok ? '✓' : i + 1}</span>{part.label}
+          <small className="sr-only">{part.ok ? (en ? 'Verified' : '已確認') : (en ? 'Unconfirmed' : '待確認')}</small>
+        </li>)}
+      </ol>
       {!api && <p role="status" className="mb-5 rounded-lg border border-line2 bg-panel p-4 text-sm">{t('請在桌面版工作臺使用 OpenCode。瀏覽器中的這個頁面只提供說明。')}</p>}
       {(error || statusError) && <p role="alert" className="mb-5 rounded-lg border border-red-500/40 bg-red-500/5 p-4 text-sm text-red-700 dark:text-red-300">{t(error || statusError)}</p>}
       {notice && <p role="status" className="mb-5 rounded-lg border border-line2 bg-panel p-4 text-sm text-ink2">{t(notice)}</p>}
@@ -156,6 +171,12 @@ export default function OpenCodePanel() {
         <div className="space-y-6">
           <div className="rounded-xl border border-line bg-panel p-5 sm:p-6">
             <label htmlFor="opencode-workspace" className="mb-2 block text-sm font-semibold">{t('專案資料夾')}</label>
+            {!active && draftWorkspace && <div className="mb-3 flex flex-wrap items-center gap-2">
+              <button type="button" className={button} disabled={!!busy || !status || !!statusError || !withinDevSpaceRoots(draftWorkspace, status.allowedRoots)}
+                onClick={() => { setWorkspace(draftWorkspace); setNotice(''); setError('') }}>{t('使用草稿的專案')}</button>
+              <span className="break-all font-mono text-xs">{draftWorkspace}</span>
+              <p className="w-full text-xs text-mute2">{t('沿用專案路徑，不會帶入工作內容或自動啟動。')}</p>
+            </div>}
             <div className="flex flex-wrap gap-2">
               <input id="opencode-workspace" value={cwd} disabled={active || !!busy} onChange={event => setWorkspace(event.target.value)} spellCheck={false} placeholder="C:\\Projects\\my-project" className="min-w-0 flex-1 rounded-md border border-line2 bg-app px-3 py-2 font-mono text-sm disabled:opacity-60" />
               <button type="button" className={button} title={active ? t('切換專案前，請先停止 OpenCode 服務。') : undefined} disabled={!window.acSetup?.chooseDirectory || active || !!busy} onClick={() => { void chooseDirectory() }}>{t('選擇資料夾')}</button>

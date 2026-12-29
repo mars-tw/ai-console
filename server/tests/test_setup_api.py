@@ -32,6 +32,7 @@ class SetupAPITest(unittest.TestCase):
         self.assertFalse(indexed['codex']['installed'])
         self.assertTrue(indexed['codex']['installUrl'].startswith('https://'))
         self.assertEqual(indexed['qwen']['authStatus'], 'unknown')
+        self.assertTrue(all(tool['capabilities']['dispatch'] is False for tool in catalog['tools']))
         self.assertFalse(catalog['local']['available'])
 
     def test_reading_setup_or_connections_requires_same_origin(self):
@@ -48,7 +49,7 @@ class SetupAPITest(unittest.TestCase):
         manager.catalog.return_value = {'ok': True, 'connections': []}
         handler = FakeHandler('/api/setup')
         with mock.patch.object(api, '_ai_connections', return_value=manager), \
-                mock.patch.object(api, 'lms_models', return_value=[]), \
+                mock.patch.object(api, 'local_runtime_readiness', return_value={'ready': False, 'models': []}), \
                 mock.patch.object(api, '_find_bin', return_value=''), \
                 mock.patch.dict(api.BIN, api.BIN.copy()):
             handler.do_GET()

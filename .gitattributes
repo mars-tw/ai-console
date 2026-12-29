@@ -1,0 +1,2 @@
+# cmd.exe can skip characters after LF-only lines in UTF-8 launchers.
+*.cmd text eol=crlf

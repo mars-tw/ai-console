@@ -441,6 +441,34 @@ class TestSkillImportTransaction(SkillTempHome):
         self.assertEqual(payload["code"], "SKILL_CONFLICT")
         self.assertTrue(payload["choices"])
 
+    def test_preview_target_does_not_move_to_another_tool(self):
+        body = _file_body()
+        with mock.patch.object(api.Path, "home", return_value=self.home):
+            preview = _Fake(body)
+            preview.do_skills_preview()
+            evidence = preview.sent[1]
+            location = next(t['location'] for t in evidence['targets'] if t['id'] == 'codex')
+            request = {**body, 'previewDigest': evidence['skill']['digest'], 'previewLocation': location}
+            changed = _Fake({**request, 'targets': ['claude']})
+            changed.do_skills_import()
+            self.assertEqual(changed.sent[1]['code'], 'PREVIEW_STALE')
+            self.assertFalse(api._skill_roots(self.home)['claude'].exists())
+            install = _Fake({**request, 'targets': ['codex']})
+            install.do_skills_import()
+            self.assertEqual(install.sent[0], 201)
+            self.assertEqual(install.sent[1]['results'][0]['location'], location)
+
+    def test_no_replace_even_if_empty_directory_appeared_after_check(self):
+        source = self.home / 'stage'
+        destination = self.home / 'existing'
+        source.mkdir()
+        destination.mkdir()
+        (source / 'file').write_bytes(b'test')
+        with self.assertRaises(OSError):
+            api._atomic_skill_rename(source, destination)
+        self.assertEqual(list(destination.iterdir()), [])
+        self.assertTrue((source / 'file').is_file())
+
     def test_handler_requires_preview_digest_before_creating_target(self):
         for digest in (None, "", "not-a-digest"):
             with self.subTest(digest=digest):

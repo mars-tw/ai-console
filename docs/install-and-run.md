@@ -1,5 +1,7 @@
 # 安裝與執行手冊
 
+> **2.0.0 原始碼預覽版** 請參考[預覽操作說明](releases/v2.0.0.md)。以下 Windows 安裝包屬於 v1.10.1，沒有 2.0.0 的新增功能。
+
 適用 AI Console v1.10.1／Windows 64 位元。DevSpace 分頁使用 **ChatGPT「對話」＋ DevSpace MCP**；OpenCode 另有獨立入口。第一次安裝可先看 [快速開始說明](quick-start.md)。
 
 ## 1. 下載並開啟控制台

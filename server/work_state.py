@@ -182,6 +182,9 @@ def _terminal(record, registry):
         data, info = _bounded(path, MAX_TERMINAL_BYTES, tail=True)
         result = parse_terminal_metadata(data, record.get("tool"), truncated=info.st_size > len(data))
         result["logModifiedAt"] = _iso(info.st_mtime)
+        result["logBytes"] = info.st_size
+        if result.get('receiptKind'):
+            result['receiptDigest'] = hashlib.sha256(data).hexdigest()
         return result
     except (OSError, ValueError):
         return {**parse_terminal_metadata(None, record.get("tool")), "reason": "terminal_source_unreadable"}
@@ -205,10 +208,24 @@ def _task(record, registry, process_probe):
         phase = "ended" if evidence["process"] in {"absent", "reused"} else "unverified"
         outcome, state = "stopped", "stopped"
         terminal = {**terminal, "receiptKind": "recorded_stop", "reason": "recorded_stop_original_process_exit_unverified" if phase == "unverified" else "recorded_stop_and_original_process_not_observed"}
+    if (_started(record.get('cancelled')) is not None and state != 'running'):
+        phase, outcome, state = 'ended', 'cancelled', 'cancelled'
+        terminal = {**terminal, 'receiptKind': 'recorded_cancellation', 'reason': 'recorded_cancellation'}
+    elif (state == 'unknown' and phase != 'ended' and record.get('mode') == 'terminal'
+          and type(record.get('echo_size')) is int and record['echo_size'] >= 0
+          and terminal.get('logBytes') == record['echo_size'] and not terminal.get('receiptKind')):
+        state = 'waiting'
     if record.get("cancelOrderPending") is True:
         phase, outcome, state = "unverified", "unknown", "unknown"
         evidence = {**evidence, "reason": "cancellation_pending"}
-    return {"id": record["id"], "tool": record.get("tool") if isinstance(record.get("tool"), str) else "",
+    receipt = None
+    if phase != 'running' and terminal.get('receiptKind') and record.get('cancelOrderPending') is not True:
+        # A stable correlation ID for the observed terminal record. It does
+        # not upgrade a provider response into accepted work.
+        binding = [record['id'], record.get('tool'), record.get('started'), terminal['receiptKind'],
+                   terminal.get('receiptDigest'), record.get('stopped'), record.get('cancelled')]
+        receipt = 'rcpt-' + hashlib.sha256(json.dumps(binding).encode()).hexdigest()[:24]
+    return {"id": record["id"], "receiptId": receipt, "tool": record.get("tool") if isinstance(record.get("tool"), str) else "",
             "task": "已登錄工作 " + record["id"], "origin": "registry",
             "started": record.get("started", "") if isinstance(record.get("started"), str) else "",
             "mode": record.get("mode") if record.get("mode") in {"headless", "sync", "terminal"} else "headless",
@@ -321,6 +338,8 @@ def work_state_snapshot(registry, *, process_probe=probe_process, runtime_dir=No
         if not isinstance(records, list) or any(not isinstance(row, dict) or not isinstance(row.get("id"), str) or not _ID.fullmatch(row["id"]) or row.get("tool") not in {*TOOL_LABELS, "local"} for row in records):
             raise ValueError("invalid_registry")
         recent = records[-30:]
+        if len({row['id'] for row in recent}) != len(recent):
+            raise ValueError('ambiguous_registry_identity')
         tasks = [_task(record, registry, process_probe) for record in reversed(recent)]
         source = {"state": "ready", "rowCount": len(records), "selectedCount": len(recent),
                   "omittedCount": max(0, len(records) - 30), "modifiedAt": _iso(info.st_mtime)}
@@ -334,6 +353,8 @@ def work_state_snapshot(registry, *, process_probe=probe_process, runtime_dir=No
                    "role": "", "availability": "not_checked", "activity": "not_reported",
                    "connectionEvidence": "provider_not_contacted"} for key, label in TOOL_LABELS.items()}
     for task in [*(tasks or []), *runtime]:
+        task.update(source=task['origin'], observedAt=checked, outcome=task['taskOutcome'])
+        task.setdefault('receiptId', None)
         if task["tool"] and task["tool"] not in tools:
             tools[task["tool"]] = {**tools["codex"], "label": task["tool"]}
     active_expiry = [dt.datetime.fromisoformat(row["evidence"]["producerUpdatedAt"]).timestamp() + 120

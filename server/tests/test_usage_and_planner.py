@@ -77,7 +77,10 @@ class TestToolsList(_Base):
         self.assertEqual(ids[0], "gemini")
         self.assertEqual(obj["tools"][0]["label"], "ANTIGRAVITY（agy）")
         self.assertEqual(obj["tools"][0]["mode"], "headless")
-        self.assertEqual(obj["auto"], "gemini")
+        self.assertEqual(self.h._readiness_snapshot()["auto"], "gemini")
+        self.assertIsNone(obj["auto"])
+        self.assertFalse(obj["ready"])
+        self.assertTrue(all(row["state"] == "disabled" for row in obj["tools"]))
         # 順序照接力鏈：便宜的在前，終端工具最後、地端墊底
         self.assertLess(ids.index("qwen"), ids.index("codex"))
         self.assertEqual(ids[-2:], ["cursor", "local"])
@@ -114,7 +117,10 @@ class TestUsage(_Base):
         self.assertEqual(g["week"]["in"], 53182 * 2)
         self.assertEqual((q["today"]["stopped"], q["today"]["failed"]), (1, 1))
         self.assertEqual(q["today"]["in"], 0)
-        self.assertEqual(obj["auto"], "gemini")
+        self.assertEqual(self.h._readiness_snapshot()["auto"], "gemini")
+        self.assertIsNone(obj["auto"])
+        self.assertFalse(obj["ready"])
+        self.assertTrue(all(row["state"] == "disabled" for row in obj["tools"]))
         self.assertRegex(obj["day"], r"^\d{4}-\d{2}-\d{2}$")
 
     def test_沒派過也回完整的零(self):

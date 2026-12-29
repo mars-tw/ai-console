@@ -4,7 +4,10 @@ import { GUARDIANS, TRAILS, canExplore, guardianTip, journalProgress, recommende
 import type { TrailTier, TrailReport } from '@/rpg/expedition'
 import type { Hero } from '@/rpg/types'
 import { ALLY_BY_ID, recruitById } from '@/rpg/allies'
-import { SKINS } from '@/pixel/sprites'
+import { STORY } from '@/rpg/guild'
+import { mainLineOf } from '@/rpg/engine'
+import { playerArt, unitArt, zoneArt } from '@/rpg/artwork'
+import { Emblem, Illustration } from './Illustration'
 
 type Mode = 'trail' | 'field' | 'dungeon'
 export interface MapCursor { mode: Mode; region: string; dungeon: string; tier: TrailTier }
@@ -15,6 +18,7 @@ export interface MapProps {
   hero: Hero
   onGo: (mode: Mode, id: string, tier: TrailTier) => void
   onParty: () => void
+  onMap: (region: string) => void
   auto: boolean
   onAuto: () => void
 }
@@ -22,19 +26,14 @@ export interface MapProps {
 export function MedalStars({ stars }: { stars: number }) {
   const en = useLang() === 'en'
   return <span className="ember-stars" role="img" aria-label={(en ? 'Stars earned' : '已得星數') + ' ' + [1, 2, 4].filter(n => stars & n).length + '/3'}>
-    {[1, 2, 4].map(n => <svg key={n} aria-hidden="true" className={stars & n ? 'earned' : ''} width="16" height="16" viewBox="0 0 16 16">
-      <path d="M7 1h2v3h2v2h4v2h-2v2h-2v2h1v3h-2v-1H9v-1H7v1H6v1H4v-3h1v-2H3V8H1V6h4V4h2z" fill="currentColor"/>
-    </svg>)}
+    {[1, 2, 4].map(n => <span key={n} className={stars & n ? 'earned' : 'unearned'}><Emblem name="star" size={17} /></span>)}
   </span>
 }
 
 export function MemberPortrait({ kind }: { kind: string }) {
   const ally = ALLY_BY_ID[kind]
   const art = ally?.art || kind
-  if (Object.hasOwn(SKINS, art)) return <span className="ember-dragon" aria-hidden="true"
-    style={{ backgroundImage: 'url(/office/sprites/' + art + '.png)' }} />
-  if (!ally || !/^ally-[a-z]+$/.test(art)) return null
-  return <img className="ember-recruit" alt="" src={'/office/rpg/recruits/' + art + '.png'} />
+  return <Illustration sprite={unitArt(art)} className="ember-recruit" />
 }
 
 export function ReportLine({ report }: { report: TrailReport }) {
@@ -49,10 +48,10 @@ export function ReportLine({ report }: { report: TrailReport }) {
   </div>
 }
 
-export function TrailMap({ hero, onGo, onParty, auto, onAuto, onPotion, cursor, onSelect }: MapProps) {
+export function TrailMap({ hero, onGo, onParty, auto, onAuto, onPotion, cursor, onSelect, onMap }: MapProps) {
   const en = useLang() === 'en'
   const txt = (zh: string, english: string) => en ? english : zh
-  const current: MapCursor = cursor ?? { mode: 'trail', region: recommendedTrail(hero).id, tier: 'normal', dungeon: DUNGEONS[0].id }
+  const current: MapCursor = cursor ?? { mode: 'trail', region: hero.guild?.tracked ?? recommendedTrail(hero).id, tier: 'normal', dungeon: DUNGEONS[0].id }
   const { mode, region, dungeon, tier } = current
   const select = (change: Partial<MapCursor>) => onSelect({ ...current, ...change })
   const areas = mode === 'dungeon' ? DUNGEONS : TRAILS
@@ -70,16 +69,21 @@ export function TrailMap({ hero, onGo, onParty, auto, onAuto, onPotion, cursor, 
     const member = recruitById(hero, id)
     return member ? [member.kind] : []
   })
+  const path = hero.guild?.path ?? mainLineOf(hero)
+  const story = STORY[region]
   const action = mode === 'trail' ? txt('開始遠征', 'Start expedition') : mode === 'field' ? txt('前往練功', 'Start hunting') : txt('進入地城', 'Enter dungeon')
   return <div className="ember-layout" data-testid="trail-map">
     <div className="ember-main">
       <div className={'ember-panorama' + (tier === 'heroic' ? ' is-heroic' : '')}>
-        <img className="ember-land" src={'/office/rpg/bg/bg-' + area.id + '.png'} alt="" />
+        <Illustration sprite={zoneArt(area.id)} className="ember-land" />
+        <button type="button" className="ember-world" onClick={()=>onMap(region)}>
+          <Emblem name="map" size={26} /> {txt('世界地圖','World map')} ↗
+        </button>
         <div className="ember-particles" aria-hidden="true">{Array.from({ length: 9 }, (_, i) => <i key={i} style={{ left: (11 + i * 10) + '%', bottom: (9 + i * 19 % 42) + '%', animationDelay: -i * 0.77 + 's' }} />)}</div>
         <div className="ember-place">
           <span className="ember-kicker">{dg ? txt('地城', 'DUNGEON') : mode === 'field' ? txt('野外', 'FIELD') : txt('遠征', 'TRAIL')} {String(areas.findIndex(z => z.id === area.id) + 1).padStart(2, '0')} / {String(areas.length).padStart(2, '0')}</span>
           <h2>{t(area.name)}</h2>
-          <p>{t(area.desc)}</p>
+          <p>{mode === 'trail' ? story.title[en ? 1 : 0] : t(area.desc)}</p>
           <div className="ember-tags">
             <span>Lv. {tier === 'heroic' ? Math.max(hero.level, area.minLevel + 1) : area.minLevel + '+'}</span>
             <span>{dg ? dg.rooms + txt(' 間', ' rooms') : mode === 'trail' ? txt('3 場戰鬥', '3 encounters') : txt('連續戰鬥', 'Endless waves')}</span>
@@ -89,15 +93,11 @@ export function TrailMap({ hero, onGo, onParty, auto, onAuto, onPotion, cursor, 
         <div className="ember-scene-actors" aria-hidden="true" key={area.id}>
           <div className="ember-party-art">
             {crew.slice(0, 4).reverse().map(kind => <MemberPortrait key={kind} kind={kind} />)}
-            <img className="ember-avatar" alt="" src={'/office/rpg/hero/' + (hero.look === 'heroine' ? 'heroine' : 'hero') + '-stand.png'} />
+            {hero.activePet && <Illustration sprite={unitArt(hero.pets.find(p => p.id === hero.activePet)?.art ?? '')} className="ember-pet" />}
+            <Illustration sprite={playerArt(hero.look,path)} className="ember-avatar" />
           </div>
-          <img className="ember-foe" alt="" src={'/office/rpg/monsters/' + monster + '.png'} />
-          {!dg && <img className="ember-foe small" alt="" src={'/office/rpg/monsters/' + (TRAILS.find(z => z.id === selected)?.monsters[1] ?? 'rat') + '.png'} />}
-          <svg className="ember-flag" viewBox="0 0 30 50" fill="none">
-            <path d="M6 48V5h3v43M4 47h7v2H4" fill="#503729"/><path d="M6 2h3v3H6" fill="#ffdb77"/>
-            <path d="M9 6h12v2h8l-5 6 5 7H17v-2H9z" fill="#873229"/><path d="M9 6h12v2h6l-5 5 4 5H16v-2H9z" fill="#ea5932"/>
-            <path d="M15 7v3h-3v2h3v3h2v-3h3v-2h-3V7z" fill="#ffe8a2"/>
-          </svg>
+          <Illustration sprite={unitArt(monster)} className={'ember-foe' + (dg ? ' boss' : '')} />
+          {!dg && <Illustration sprite={unitArt(TRAILS.find(z => z.id === selected)?.monsters[1] ?? 'rat')} className="ember-foe small" />}
         </div>
       </div>
       <div className="ember-launch">
@@ -108,6 +108,7 @@ export function TrailMap({ hero, onGo, onParty, auto, onAuto, onPotion, cursor, 
               <button type="button" aria-pressed={tier === 'heroic'} onClick={() => select({ tier: 'heroic' })} disabled={!heroic}
                 title={heroic ? txt('敵人隨等級成長，經驗和金幣多 40%', 'Scaling enemies and 40% more XP and gold') : txt('先通過這條普通路線', 'Clear this route on Normal first')}>{txt('英雄', 'Heroic')}{!heroic && ' ◇'}</button>
             </div>
+            <Illustration sprite={unitArt(GUARDIANS[area.id])} className="rpg-guardian" />
             <strong title={t(guardianTip(area.id))}>{txt('守關者', 'Guardian')} · {t(guardian.name)}</strong>
             <MedalStars stars={record.stars} />
           </> : <strong>{mode === 'field' ? txt('自動練功，隨時撤退', 'Hunt until you withdraw') : txt('首領', 'Boss') + ' · ' + t(guardian.name)}</strong>}
@@ -150,9 +151,9 @@ export function TrailMap({ hero, onGo, onParty, auto, onAuto, onPotion, cursor, 
           return <button type="button" key={z.id} data-zone={z.id} aria-pressed={selected === z.id} className={!open ? 'is-locked' : ''}
             onClick={() => select(dg ? { dungeon: z.id } : { region: z.id, tier: 'normal' })}>
             <span className="ember-node" aria-hidden="true">{String(i + 1).padStart(2, '0')}</span>
-            <img src={'/office/rpg/bg/bg-' + z.id + '.png'} alt="" />
-            <span className="ember-route-name">{t(z.name)}<small>Lv. {z.minLevel}+</small></span>
-            {!open ? <svg viewBox="0 0 24 24" width="17" height="17" role="img" aria-label={txt('未解鎖', 'Locked')} fill="none" stroke="currentColor" strokeWidth="2.3"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>
+            <Illustration sprite={zoneArt(z.id)} className="rpg-route-image" />
+            <span className="ember-route-name">{t(z.name)}{hero.guild?.tracked===z.id && ' ◆'}<small>Lv. {z.minLevel}+</small></span>
+            {!open ? <span className="rpg-locked" aria-label={txt('未解鎖','Locked')}>{txt('未解鎖','Locked')}</span>
               : mode === 'trail' ? <MedalStars stars={done.stars} /> : <b aria-hidden="true">›</b>}
           </button>
         })}

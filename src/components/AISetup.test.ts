@@ -160,7 +160,9 @@ describe('三條路：預設地端，一次只畫一條', () => {
     expect(DEFAULT_SETUP_PATH).toBe('local')
     expect(SETUP_PATHS.map(item => item.id)).toEqual(['local', 'cloud', 'installed'])
     expect(SETUP_PATHS.map(item => item.label)).toEqual(['這台電腦（地端 AI）', '雲端 AI 帳號', '我已安裝 AI 工具'])
-    expect(setupSource).toContain('useState<SetupPath>(DEFAULT_SETUP_PATH)')
+    expect(setupSource).toContain('initialPath = DEFAULT_SETUP_PATH')
+    expect(setupSource).toContain("preview && initialPath === 'local' ? 'cloud' : initialPath")
+    expect(setupSource).toContain('useState<SetupPath>(entry)')
   })
 
   it('一開始不畫七張 CLI 卡片，通用 API 表單只在進階摺疊裡', () => {
@@ -210,7 +212,8 @@ describe('三條路：預設地端，一次只畫一條', () => {
 
   it('已安裝的工具只說登入狀態未知，而且不是綠色的已完成', () => {
     expect(setupSource).toContain("t('已安裝；登入狀態未知')")
-    expect(setupSource).toContain('偵測到安裝不代表已登入或能派工')
+    expect(setupSource).toContain('只檢查安裝狀態。登入與權限請到原工具確認。')
+    expect(setupSource).not.toContain('可用於派工；請先在原工具登入')
     // 綠色在這個畫面代表「已驗證」，登入未知與剛儲存都不能穿綠衣。
     expect(setupSource).not.toContain('emerald')
   })
@@ -340,7 +343,7 @@ describe('探測：手動填模型只認後端那一個信封', () => {
   it('只有真的收到非空字串回答才算通過回覆測試', () => {
     expect(replyVerified('你好')).toBe(true)
     for (const content of ['', '   ', null, undefined, 0, true, {}, ['你好']]) expect(replyVerified(content)).toBe(false)
-    expect(setupSource).toContain('if (!replyVerified(result.content)) throw new Error')
+    expect(setupSource).toContain("if (result.status !== 'reply_verified' || result.model !== connection.model || !replyVerified(result.content)) throw new Error")
     expect(setupSource).toContain("status: 'reply_verified'")
     // 儲存只標中性狀態，綠色的驗證徽章只能由測試回覆產生。
     expect(setupSource).toContain("connectionStatusLabel(connection.status)")

@@ -7,6 +7,8 @@ AI 控制台 · 整合伺服器（僅綁定 127.0.0.1，無外部存取）
   GET  /assets/*             — 前端靜態檔
   GET  /data/*               — 索引資料（即時從 public/data 讀，不經 dist 副本）
   GET  /api/health           — 活著檢查
+  GET  /api/connectivity     — 桌面版安裝、問答驗證計數與手機啟用狀態
+  GET  /api/devspace/summary — 不執行 CLI 的 DevSpace 服務摘要
   POST /api/refresh          — 重跑索引器（掃描最新對話）
   POST /api/launch           — 舊執行入口；回覆 USE_CHATGPT_CONVERSATION，不啟動終端機
   POST /api/dispatch*        — 新工作／重派／補話入口已停用；只保留 stop／cancel 舊工作
@@ -98,15 +100,20 @@ PORTABLE_LOCAL_GATE = APP_ROOT / "tools" / "console_local_gate.py"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(APP_ROOT / "tools"))
 from index_lock import conversation_index_lock  # noqa: E402
+from asset_graph import mobile_assets  # noqa: E402
+from index_snapshot import DETAIL, read_previous, valid_retry  # noqa: E402
 import planner   # noqa: E402
 import rules     # noqa: E402
 import schedule  # noqa: E402
 import runtime_readiness  # noqa: E402
 from conversation_tail import ConversationTailError, load_indexed_tail  # noqa: E402
-from setup_catalog import setup_catalog  # noqa: E402
+from connectors.registry import disabled_dispatch, load_connectors  # noqa: E402
+from setup_catalog import chat_counts, setup_catalog  # noqa: E402
 from work_state import work_state_snapshot  # noqa: E402
 
-PORT = 5177
+PREVIEW = os.environ.get("AI_CONSOLE_PREVIEW") == "1"
+PORT = 5187 if PREVIEW else 5177
+PREVIEW_HOME = Path.home() / ".ai-console" / "preview"
 
 _AI_CONNECTIONS = None
 _AI_CONNECTIONS_LOCK = threading.Lock()
@@ -128,7 +135,7 @@ def _ai_connections():
     with _AI_CONNECTIONS_LOCK:
         if _AI_CONNECTIONS is None:
             from ai_connections import AIConnections
-            _AI_CONNECTIONS = AIConnections()
+            _AI_CONNECTIONS = AIConnections(config_path=PREVIEW_HOME / "connections.json") if PREVIEW else AIConnections()
         return _AI_CONNECTIONS
 
 
@@ -145,6 +152,11 @@ def refresh_arguments(body: dict) -> list[str]:
     # Bundle Python can otherwise inherit a legacy CP950 console and corrupt
     # non-ASCII conversation paths while the indexer is parsing arguments.
     argv = [sys.executable, '-B', '-X', 'utf8', str(INDEXER), '--rescan']
+    retry = valid_retry(body.get('retrySources', []))
+    if 'retrySources' in body and (not retry or deep or roots):
+        raise ValueError('請只選擇要重試的來源，不要同時指定新目錄。')
+    for source in sorted(retry):
+        argv.extend(('--retry-source', source))
     if deep:
         argv.append('--deep-scan')
     for root in roots:
@@ -675,8 +687,30 @@ def _write_skill_stage(stage: Path, package: dict) -> None:
 
 
 def _atomic_skill_rename(stage: Path, destination: Path) -> None:
-    """單一目標的最後一步；獨立函式也讓回滾情境可被測試。"""
-    os.rename(stage, destination)
+    """Atomically publish without replacing a directory created after preview."""
+    if os.name == 'nt':
+        os.rename(stage, destination)  # Fails if the destination exists on Windows.
+        return
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == 'linux' and hasattr(libc, 'renameat2'):
+        result = libc.renameat2(-100, os.fsencode(stage), -100, os.fsencode(destination), 1)  # RENAME_NOREPLACE
+    elif sys.platform == 'linux' and hasattr(libc, 'syscall') and ctypes.sizeof(ctypes.c_void_p) == 8:
+        # musl may omit the libc wrapper even on a kernel supporting RENAME_NOREPLACE.
+        # Linux arch/x86/entry/syscalls/syscall_64.tbl and include/uapi/asm-generic/unistd.h.
+        syscall_number = {'x86_64': 316, 'aarch64': 276}.get(os.uname().machine)
+        if syscall_number is None:
+            raise OSError('Unknown exclusive rename ABI')
+        libc.syscall.restype = ctypes.c_long
+        result = libc.syscall(ctypes.c_long(syscall_number), ctypes.c_long(-100), os.fsencode(stage),
+                              ctypes.c_long(-100), os.fsencode(destination), ctypes.c_uint(1))
+    elif sys.platform == 'darwin' and hasattr(libc, 'renamex_np'):
+        result = libc.renamex_np(os.fsencode(stage), os.fsencode(destination), 4)  # RENAME_EXCL
+    else:
+        raise OSError('Exclusive rename not supported')
+    if result != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
 
 
 def _assert_safe_skill_target(root: Path, home: Path) -> None:
@@ -757,7 +791,8 @@ def _install_skill(package: dict, selected: object,
                 if checked["digest"] != package["digest"]:
                     raise SkillPackageError("STAGE_VERIFY_FAILED", "技能暫存檔驗證失敗，本次已取消。", 500)
             for target, stage, destination in staged:
-                if destination.exists():
+                _assert_safe_skill_target(roots[target], home_path)
+                if destination.exists() or _skill_link_like(destination) or _governance_name_state(package, home_path):
                     raise SkillPackageError("SKILL_CONFLICT", "同名技能剛剛已被安裝，本次已取消。", 409)
                 _atomic_skill_rename(stage, destination)
                 committed.append((target, destination))
@@ -954,6 +989,8 @@ def _lms_run(argv, **kw):
     符號一出現，subprocess reader thread 就丟 UnicodeDecodeError，stdout 變成空值。
     只收斂 lms 呼叫；tasklist 等系統工具仍沿用本機 code page。
     """
+    if PREVIEW:
+        raise RuntimeError("此預覽版已停用本機模型。")
     kw.pop("text", None)
     return _run(argv, text=True, encoding="utf-8", errors="replace", **kw)
 
@@ -1962,11 +1999,26 @@ def _search_conversations(q: str) -> dict:
     needle_lower = q.lower().encode("utf-8")
     hits, scanned, truncated, errors = [], 0, False, 0
     # 先看新的：找東西的人通常在找最近做過的事
-    files = sorted(conv_dir.glob("*.json"),
-                   key=lambda p: p.stat().st_mtime if p.exists() else 0, reverse=True)
-    for f in files:
+    # Search only the immutable details referenced by the published snapshot.
+    # The fallback is for pre-v2 indexes and does not see staged v2 files.
+    try:
+        manifest = read_previous(DATA_DIR / 'index.json')
+    except (OSError, ValueError, RecursionError):
+        return {"ok": False, "code": "SEARCH_INDEX_UNAVAILABLE",
+                "error": "對話索引無法讀取。", "q": q, "hits": [], "scanned": 0, "truncated": False}
+    if manifest.get('detailSchema') == 2:
+        files = [(conv_dir / (row['detailKey'] + '.json'), row['id'])
+                 for row in manifest['conversations'] if isinstance(row.get('detailKey'), str)
+                 and DETAIL.fullmatch(row['detailKey']) and row.get('hasMessages')]
+    else:
+        files = [(p, p.stem) for p in sorted(conv_dir.glob("*.json"),
+                 key=lambda p: p.stat().st_mtime if p.exists() else 0, reverse=True)
+                 if not DETAIL.fullmatch(p.stem)]
+    for f, conversation_id in files:
         scanned += 1
         try:
+            if f.is_symlink() or f.resolve().parent != conv_dir.resolve():
+                raise OSError('unexpected link')
             raw = f.read_bytes()
         except OSError:
             errors += 1
@@ -1990,7 +2042,7 @@ def _search_conversations(q: str) -> dict:
                 break
         if not snippets:
             continue          # 只出現在 metadata 裡，不算命中
-        hits.append({"id": f.stem, "snippets": snippets})
+        hits.append({"id": conversation_id, "snippets": snippets})
         if len(hits) >= _SEARCH_MAX_HITS:
             truncated = True
             break
@@ -2076,6 +2128,12 @@ def _conversation_source_health(index_data: dict, home: Path | None = None) -> l
             reason = ("來源可讀，但尚未找到可在原 AI 開啟的主對話。"
                       if seen else "尚未使用這個 AI；可略過。")
             optional = not seen
+        report = next((r for r in (index_data.get('sourceReports') or [])
+                       if isinstance(r, dict) and r.get('sourceId') == source), {})
+        if report.get('state') == 'partial':
+            status, optional, needs_attention = 'warning' if count else 'error', False, True
+            if not reason or reason == '尚未使用這個 AI；可略過。':
+                reason = "部分來源尚未完成，請重試此來源。"
         rows.append({"id": source, "label": CONVERSATION_SOURCE_LABELS[source],
                      "status": status, "count": count, "reason": reason,
                      "errorCount": len(probe_errors) or metadata_errors,
@@ -2222,14 +2280,17 @@ def _find_bin(tool: str) -> str:
     env = os.environ.get("AI_CONSOLE_" + tool.upper())
     if env and Path(env).exists():
         return env
-    found = shutil.which(tool)
+    # The legacy index key "gemini" represents Antigravity (agy). A separate
+    # Gemini CLI on PATH is not evidence that Antigravity is installed.
+    executable = "agy" if tool == "gemini" else tool
+    found = shutil.which(executable)
     if found:
         return found
     for c in _BIN_CANDIDATES.get(tool, []):
         cand = Path(os.path.expandvars(c)).expanduser()
         if cand.exists():
             return str(cand)
-    return tool
+    return executable
 
 
 BIN = {t: _find_bin(t) for t in _BIN_CANDIDATES}
@@ -2237,14 +2298,51 @@ BIN = {t: _find_bin(t) for t in _BIN_CANDIDATES}
 
 def _bin_available(tool: str) -> bool:
     """BIN 的 fallback 工具名字串不等於已安裝；必須有真實檔案或 PATH 命中。"""
-    import shutil
-    value = BIN.get(tool, "")
+    return _resolved_bin_available(BIN.get(tool, ""))
+
+
+def _resolved_bin_available(value: str) -> bool:
     if not value:
         return False
     path = Path(value)
     if path.is_absolute() or path.parent != Path("."):
         return path.is_file()
     return shutil.which(value) is not None
+
+
+def _tailscale_installed() -> bool:
+    return bool(shutil.which('tailscale')) or (os.name == 'nt' and (
+        Path(os.environ.get('ProgramFiles', r'C:\Program Files')) / 'Tailscale' / 'tailscale.exe'
+    ).is_file())
+
+
+def _registry():
+    return load_connectors(lambda key: _resolved_bin_available(_find_bin(key)),
+                           connections=_ai_connections, devspace=_devspace_console, tailscale=_tailscale_installed)
+
+
+def _connectivity_snapshot() -> dict:
+    """No model probes, CLI execution, configuration writes or pairing URLs."""
+    # A fresh installation should be visible without mutating the execution map.
+    registry = _registry()
+    tools = [{key: row[key] for key in ('id', 'label', 'installed')} for row in registry.tools()]
+    try:
+        chat = chat_counts(registry.invoke('openai-compatible', 'catalog'))
+    except Exception:
+        # A broken connection file must not hide independently observed tools.
+        chat = None
+    runtime = {key: bool(shutil.which(key)) for key in ('node', 'git', 'opencode')}
+    runtime['tailscale'] = registry.specs['tailscale'].inspect(registry.platform)
+    # _remote_status() includes the pairing token and may invoke Tailscale.
+    # While the listener is changing, report unknown rather than blocking.
+    remote = None
+    if _REMOTE_LOCK.acquire(blocking=False):
+        try:
+            remote = {'enabled': _REMOTE['server'] is not None}
+        finally:
+            _REMOTE_LOCK.release()
+    return {'ok': True, 'schema': 1, 'tools': tools, 'chat': chat,
+            'runtime': runtime, 'remote': remote}
 
 
 def sanitize_cwd(cwd: str) -> str:
@@ -3486,6 +3584,10 @@ def local_runtime_readiness() -> dict:
     lifecycle mutation; a missing configured gate is nevertheless a hard false
     state so a packaged app cannot advertise a safe local route it lacks.
     """
+    if PREVIEW:
+        return {"models": [], "available": False, "installed": False, "ready": False,
+                "model": None, "loaded": [], "state": "disabled", "reasonCode": "PREVIEW_LOCAL_DISABLED",
+                "reason": "此預覽版已停用本機模型。"}
     spec = _gate_spec()
     runtime = _passive_cpu_runtime_metadata()
     common = {"gateSource": spec["kind"], "runtime": runtime}
@@ -4066,30 +4168,37 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/api/health":
             return self._json({"ok": True, "ts": time.time(), **_HEALTH_IDENTITY})
+        if self.path == '/api/connectivity':
+            if not self._trusted_devspace_request():
+                return self._json({'ok': False, 'code': 'DESKTOP_ONLY'}, 403)
+            try:
+                snapshot = _connectivity_snapshot()
+            except Exception:
+                return self._json({'ok': False, 'code': 'CONNECTIVITY_UNAVAILABLE'}, 503)
+            return self._json(snapshot)
+        if self.path == '/api/devspace/summary':
+            return self._devspace_request('summary')
         if self.path == '/api/devspace/status':
             return self._devspace_request('status')
         if self.path in {'/api/setup', '/api/ai-connections'}:
             if not self._same_origin():
                 return self._json({'ok': False, 'error': '跨來源請求已拒絕'}, 403)
             try:
-                catalog = _ai_connections().catalog({
-                    name: _bin_available('gemini' if name == 'agy' else name)
-                    for name in ('qwen', 'kimi', 'grok', 'codex', 'claude', 'agy', 'cursor')
-                })
+                registry = _registry()
+                tool_rows = registry.tools()
+                installed = {row['id']: row['installed'] is True for row in tool_rows}
+                catalog = registry.invoke('openai-compatible', 'catalog',
+                                          {**installed, 'agy': installed.get('gemini', False)})
                 if self.path == '/api/ai-connections':
                     return self._json(catalog)
-                # Installers can place binaries in known paths while this server
-                # stays running; recheck on the explicit setup refresh.
-                for tool in _BIN_CANDIDATES:
-                    BIN[tool] = _find_bin(tool)
-                readiness = self._readiness_snapshot()
+                # Tool eligibility for the old dispatch system is never needed
+                # for setup. Only the independent local text-chat row is relevant.
+                readiness = {'tools': [], 'local': local_runtime_readiness()}
                 models = list(readiness["local"].get("models") or [])
-                tailscale = bool(shutil.which('tailscale')) or (
-                    Path(os.environ.get('ProgramFiles', r'C:\Program Files')) / 'Tailscale' / 'tailscale.exe'
-                ).is_file()
+                tailscale = registry.specs['tailscale'].inspect(registry.platform)
                 result = setup_catalog(_bin_available, models, catalog.get('connections', []),
                                        lmstudio_installed=readiness["local"].get("installed") is True,
-                                       tailscale_available=tailscale, readiness=readiness)
+                                       tailscale_available=tailscale, readiness=readiness, tool_rows=tool_rows)
                 if catalog.get('loadError'):
                     result['connectionError'] = catalog['loadError']
                 return self._json(result)
@@ -4139,6 +4248,9 @@ class Handler(BaseHTTPRequestHandler):
                     "resumeAvailable": exc.resume_available,
                 }, exc.status)
             return self._json({"ok": True, **result})
+        if PREVIEW and (self.path == "/api/models" or self.path.startswith("/api/route")):
+            return self._json({"ok": False, "code": "PREVIEW_LOCAL_DISABLED", "models": [],
+                               "error": "此預覽版已停用本機模型。"}, 403)
         if self.path == "/api/models":
             # 即時代理 LM Studio 的模型清單（自動偵測新模型），過濾未下載完整的
             models = [m for m in lms_models() if model_complete(m)]
@@ -4240,7 +4352,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.do_dispatch_usage()
         if self.path == "/api/remote":
             # 含完整配對網址（token 在 # 後面，不會進任何伺服器日誌）。只給同源的桌面頁面。
-            if not self._same_origin():
+            if not self._trusted_devspace_request():
                 return self._json({"ok": False, "error": "跨來源請求已拒絕"}, 403)
             return self._json(_remote_status())
         if self.path == "/api/dispatch/tools":
@@ -4415,19 +4527,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def _trusted_devspace_request(self) -> bool:
         """Exact desktop origin/host check shared by every DevSpace endpoint."""
-        allowed_hosts = {urllib.parse.urlsplit(o).netloc for o in self.ALLOWED_ORIGINS}
         host = self.headers.get('Host', '')
         origin = self.headers.get('Origin')
         ref = self.headers.get('Referer')
-        trusted = origin in self.ALLOWED_ORIGINS if origin else False
+        # Match the exact authority, including the port. Two individually
+        # allowed desktop hosts are not necessarily the same origin.
         if not origin and ref:
             try:
                 parsed = urllib.parse.urlsplit(ref)
-                trusted = (not parsed.username and not parsed.password
-                           and f'{parsed.scheme}://{parsed.netloc}' in self.ALLOWED_ORIGINS)
+                origin = f'{parsed.scheme}://{parsed.netloc}'
             except ValueError:
-                trusted = False
-        return host in allowed_hosts and trusted
+                return False
+        return origin in self.ALLOWED_ORIGINS and urllib.parse.urlsplit(origin).netloc == host
 
     def _conversation_route_required(self):
         # Legacy routes reject before parsing input, but a small already-sent
@@ -4456,8 +4567,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({'ok': False, 'code': 'INVALID_BODY',
                                    'error': 'DevSpace 請求格式不正確。'}, 400)
         try:
-            method = getattr(_devspace_console(), action)
-            result = method(body) if post else method()
+            result = _registry().invoke('devspace', action, *([body] if post else []))
         except Exception:
             # CLI/config exceptions can contain secrets; expose only a fixed message.
             return self._json({'ok': False, 'code': 'DEVSPACE_UNAVAILABLE',
@@ -4473,6 +4583,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._conversation_route_required()
             actions = {
                 '/api/devspace/doctor': 'doctor',
+                '/api/devspace/check-workspace': 'check_workspace',
                 '/api/devspace/start': 'start',
                 '/api/devspace/stop': 'stop',
                 '/api/devspace/tasks': 'tasks',
@@ -4498,7 +4609,21 @@ class Handler(BaseHTTPRequestHandler):
         if self.path in legacy_execution_routes:
             return self._conversation_route_required()
 
+        if self.path.startswith('/api/remote/') and not self._trusted_devspace_request():
+            return self._json({'ok': False, 'code': 'DESKTOP_ONLY', 'error': '請從本機控制台管理手機配對。'}, 403)
+        if PREVIEW and self.path in {"/api/conv/delete", "/api/conv/archive", "/api/schedule/delete",
+                                     "/api/skills/import", "/api/dispatch/stop", "/api/dispatch/cancel"}:
+            self._drain_small_rejected_post()
+            return self._json({"ok": False, "code": "PREVIEW_READ_ONLY",
+                               "error": "預覽版保護既有資料，未執行此變更。"}, 403)
+        if PREVIEW and self.path in {"/api/plan", "/api/chat"}:
+            self._drain_small_rejected_post()
+            return self._json({"ok": False, "code": "PREVIEW_LOCAL_DISABLED",
+                               "error": "此預覽版已停用本機模型。"}, 403)
+        if self.path == '/api/ai-connections/import' and not self._trusted_devspace_request():
+            return self._json({'ok': False, 'code': 'DESKTOP_ONLY', 'error': '僅可從本機控制台匯入連線。'}, 403)
         connection_actions = {
+            '/api/ai-connections/import': 'import_profile',
             '/api/ai-connections/probe': 'probe', '/api/ai-connections/save': 'save',
             '/api/ai-connections/test': 'test', '/api/ai-connections/delete': 'delete',
             '/api/ai-connections/chat': 'chat',
@@ -4508,7 +4633,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body, dict) or getattr(self, '_body_error', None):
                 return self._json({'ok': False, 'error': '連線請求格式不正確。'}, 400)
             try:
-                result = getattr(_ai_connections(), connection_actions[self.path])(body)
+                result = _registry().invoke('openai-compatible', connection_actions[self.path], body)
             except Exception:
                 # Provider exceptions and headers may contain secrets; never echo them.
                 return self._json({'ok': False, 'error': 'AI 連線暫時無法使用，請重新檢查。'}, 503)
@@ -4529,15 +4654,13 @@ class Handler(BaseHTTPRequestHandler):
                     r = _run(argv, capture_output=True, text=True, encoding='utf-8',
                              errors='replace', timeout=300, cwd=str(APP_ROOT))
                 if r.returncode != 0:
-                    return self._json({"ok": False, "error": "對話同步失敗。",
-                                       "out": (r.stdout or r.stderr)[-500:]}, 500)
+                    return self._json({"ok": False, "error": "對話同步失敗。已保留先前可讀的索引。"}, 500)
                 try:
                     index_data = json.loads(INDEX_JSON.read_text(encoding="utf-8"))
                 except (OSError, json.JSONDecodeError) as exc:
                     return self._json({"ok": False,
                                        "error": f"同步完成，但新索引無法讀取：{exc}"}, 500)
-                return self._json({"ok": True, "out": (r.stdout or r.stderr)[-500:],
-                                   "sources": _conversation_source_health(index_data),
+                return self._json({"ok": True, "sources": _conversation_source_health(index_data),
                                    "scan": index_data.get('scan')})
             except Exception as e:
                 return self._json({"ok": False, "error": str(e)}, 500)
@@ -4709,6 +4832,12 @@ class Handler(BaseHTTPRequestHandler):
                 raise SkillPackageError(
                     "PREVIEW_STALE", "技能內容在預覽後已改變，本次沒有寫入任何檔案。", 409,
                     help_text="請重新預覽最新內容，再選擇 AI 安裝。")
+            if "previewLocation" in body:
+                selected = body.get("targets")
+                if (not isinstance(selected, list) or len(selected) != 1
+                        or selected[0] not in SKILL_IMPORT_TARGETS
+                        or body['previewLocation'] != f"{_relative_skill_root(selected[0])}/{package['folder']}"):
+                    raise SkillPackageError("PREVIEW_STALE", "安裝位置已變更，請重新預覽。", 409)
             results = _install_skill(package, body.get("targets"))
             return self._json({"ok": True, "status": "installed",
                                "skill": _skill_summary(package),
@@ -5925,20 +6054,8 @@ class Handler(BaseHTTPRequestHandler):
         return None
 
     def do_dispatch_tools(self):
-        """現在派得出去的工具，以及每一個「派出去之後會發生什麼」。
-
-        為什麼要有這支 API：前端的工具下拉本來是寫死的一串字串，
-        於是畫面上 kimi 跟 gemini 長得一模一樣 —— 但選前者要人回到桌面
-        找到那個視窗按 Enter，選後者按完就沒事了。這個差別在派工的當下
-        完全看不出來，只會在半小時後發現「怎麼一步都沒動」。
-
-        limited 也一起回：限流中的工具照樣列出來（使用者要知道它存在），
-        但畫面上要能標成不可選，而不是選了才在 503 裡看到原因。
-        """
-        snapshot = self._readiness_snapshot()
-        limited = sorted(row["id"] for row in snapshot["tools"]
-                         if row.get("limited") is True)
-        return self._json({**snapshot, "limited": limited})
+        """Read-only history metadata. Never advertise a new dispatch target."""
+        return self._json(disabled_dispatch(self._readiness_snapshot()))
 
     def _tool_reasons(self, limited) -> dict:
         """限流工具各自的原因（恢復時間或證據字樣）。拿不到就空。"""
@@ -5984,7 +6101,7 @@ class Handler(BaseHTTPRequestHandler):
         """
         if not self.DISPATCHES:
             self._load_registry()
-        readiness = self._readiness_snapshot()
+        readiness = disabled_dispatch(self._readiness_snapshot())
         rows = readiness["tools"]
         now = time.time()
         day = time.strftime("%Y%m%d", time.localtime(now))
@@ -6460,7 +6577,7 @@ class Handler(BaseHTTPRequestHandler):
 # 這裡的每一條限制都對應主控台原本的安全假設：主控台假設 127.0.0.1 上的頁面就是自己人，
 # 遙控埠沒有這個假設，所以 token 與白名單都不能省。
 REMOTE_PORT = PORT + 1
-REMOTE_FILE = Path.home() / "ai-hub" / "dispatch-log" / "_remote.json"
+REMOTE_FILE = PREVIEW_HOME / "remote.json" if PREVIEW else Path.home() / "ai-hub" / "dispatch-log" / "_remote.json"
 REMOTE_ALLOWED_GET = {"/api/health", "/api/dispatches", "/api/dispatch/tools",
                       "/api/dispatch/usage", "/api/dispatch/log"}
 REMOTE_ALLOWED_POST = {"/api/dispatch", "/api/dispatch/followup", "/api/dispatch/stop",
@@ -6659,6 +6776,8 @@ class RemoteHandler(Handler):
                 return self._json({"ok": False, "error": "bad path"}, 403)
             if not target.is_file():
                 return self._json({"ok": False, "error": "not found"}, 404)
+            if relative.startswith('assets/') and relative not in mobile_assets(root):
+                return self._json({"ok": False, "error": "desktop-only asset"}, 403)
             body = target.read_bytes()
         except (OSError, ValueError):
             return self._json({"ok": False, "error": "read fail"}, 404)
@@ -6749,7 +6868,7 @@ if __name__ == "__main__":
               f"（可能有另一個實例正在啟動中，或該埠被其他程式佔用）", flush=True)
         sys.exit(1)
     print(f"AI 控制台 API 於 http://127.0.0.1:{PORT} （僅本機）", flush=True)
-    if _load_remote().get("enabled"):
+    if not PREVIEW and _load_remote().get("enabled"):
         _r = _remote_start()
         # 只印位址，不印 token
         print(f"手機遙控 於 http://{_r.get('bind')}:{REMOTE_PORT}/m/ （僅 Tailscale）" if _r.get("ok")

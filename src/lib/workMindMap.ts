@@ -3,6 +3,8 @@ import type { DispatchRecord, HubProject, ToolStatus } from '@/types/data'
 
 export interface WorkMindMapTask {
   id: string
+  source?: DispatchRecord['source']
+  receiptId?: string | null
   tool: string | null
   task: string
   /** `unknown` covers unconfirmed records (including pending cancellations) and is never counted as work. */
@@ -89,12 +91,15 @@ export function buildWorkMindMap(
     if (state !== 'running' && state !== 'waiting' && state !== 'unknown' && !dispatch.runtimePhase) continue
     const key = toolKey(dispatch.tool)
     const node = ensureTool(key)
-    const detail = dispatch.runtimePhase ? dispatch.state === 'stopped' ? dispatch.runtimePhase === 'ended' ? '停止紀錄已確認；原程序未觀察到。' : '停止紀錄已確認；目前無法查證原程序是否退出。'
+    const detail = dispatch.state === 'cancelled' ? '取消紀錄已確認。'
+      : dispatch.state === 'waiting' ? '只有啟動指示，尚無執行紀錄。'
+      : dispatch.runtimePhase ? dispatch.state === 'stopped' ? dispatch.runtimePhase === 'ended' ? '停止紀錄已確認；原程序未觀察到。' : '停止紀錄已確認；目前無法查證原程序是否退出。'
       : dispatch.state === 'failed' ? `有失敗終止回執：${dispatch.evidence?.terminal ?? ''}`
         : dispatch.runtimePhase === 'ended' ? '已收到執行器回覆；工作成果仍未確認。'
           : dispatch.runtimePhase === 'running' ? '原程序與工作單身分已核對。'
             : '未觀察到已綁定原程序；缺少可信結束回執，結果待查。' : undefined
-    node.tasks.push({ id: text(dispatch.id), tool: key, task: text(dispatch.task), state, ...(detail ? { detail } : {}) })
+    node.tasks.push({ id: text(dispatch.id), tool: key, task: text(dispatch.task), state, ...(detail ? { detail } : {}),
+      ...(dispatch.source === 'registry' ? { source: dispatch.source, receiptId: dispatch.receiptId ?? null } : {}) })
     if (state === 'running') node.runningCount += 1
     else if (state === 'waiting') node.waitingCount += 1
     // An unconfirmed record is not work in progress and is not finished work either.
@@ -233,7 +238,7 @@ export function matchesMapQuery(fields: Array<string | null | undefined>, query:
 export function filterTools(tools: WorkMindMapTool[], query: string): WorkMindMapTool[] {
   if (!query.trim()) return tools
   return tools.filter((item) => matchesMapQuery(
-    [item.label, item.tool, item.status, item.toolStatus, ...item.tasks.map((task) => task.task)],
+    [item.label, item.tool, item.status, item.toolStatus, ...item.tasks.flatMap((task) => [task.task, task.id, task.receiptId || ''])],
     query,
   ))
 }

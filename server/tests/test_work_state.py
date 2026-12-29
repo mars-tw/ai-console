@@ -32,6 +32,45 @@ class WorkStateTests(unittest.TestCase):
     def record(self, **values):
         return dict(id='20261104-120000', tool='codex', started='20261104-120000', mode='headless', pid=42, **values)
 
+    def test_common_event_keeps_receipt_identity_and_unknown_results_separate(self):
+        log = self.registry.parent / '20261104-120000_gemini.log'
+        log.write_text(json.dumps({'status': 'SUCCESS', 'response': 'partial output', 'usage': {}}))
+        record = {**self.record(), 'tool': 'gemini', 'log': str(log)}
+        first = self.snapshot([record])
+        observed = first['dispatches'][0]
+        self.assertEqual(observed['source'], 'registry')
+        self.assertEqual(observed['observedAt'], first['checkedAt'])
+        self.assertEqual(observed['outcome'], 'unknown')
+        self.assertEqual(observed['providerOutcome'], 'succeeded')
+        self.assertRegex(observed['receiptId'], r'^rcpt-[a-f0-9]{24}$')
+        self.assertEqual(observed['receiptId'], self.snapshot([record])['dispatches'][0]['receiptId'])
+        self.assertNotIn('partial output', str(first))
+        log.write_text(json.dumps({'status': 'ERROR', 'error': 'private', 'usage': {}}))
+        failed = self.snapshot([record])['dispatches'][0]
+        self.assertNotEqual(failed['receiptId'], observed['receiptId'])
+        self.assertEqual(failed['outcome'], 'failed')
+        pending = self.snapshot([{**record, 'cancelOrderPending': True}])['dispatches'][0]
+        self.assertIsNone(pending['receiptId'])
+        self.assertEqual(pending['outcome'], 'unknown')
+
+    def test_ambiguous_job_ids_do_not_create_a_misleading_join(self):
+        self.assertIsNone(self.snapshot([self.record(), self.record()])['dispatches'])
+        row = self.snapshot([self.record(result='done')])['dispatches'][0]
+        self.assertIsNone(row['receiptId'])
+        self.assertEqual(row['outcome'], 'unknown')
+
+    def test_confirmed_cancellation_is_separate_from_waiting(self):
+        row = {**self.record(), 'mode': 'terminal', 'echo_size': 3}
+        log = self.registry.parent / '20261104-120000_codex.log'
+        row['log'] = str(log)
+        log.write_bytes(b'abc')
+        self.assertEqual(self.snapshot([row])['dispatches'][0]['state'], 'waiting')
+        log.write_bytes(b'other content')
+        self.assertEqual(self.snapshot([row])['dispatches'][0]['state'], 'unknown')
+        cancelled = self.snapshot([{**row, 'cancelled': '20261104-120120'}])['dispatches'][0]
+        self.assertEqual(cancelled['outcome'], 'cancelled')
+        self.assertIsNotNone(cancelled['receiptId'])
+
     def test_missing_unreadable_and_empty_are_distinct(self):
         missing = self.snapshot()
         self.assertEqual(missing['sources']['registry']['state'], 'missing')
@@ -179,9 +218,12 @@ class WorkStateTests(unittest.TestCase):
         self.assertEqual(probe_process(2**32 + 1)['reason'], 'invalid_pid')
 
     def test_metadata_path_is_rejected_when_symlink(self):
-        if os.name == 'nt':
-            self.skipTest('Windows symlink creation may need privileges')
         external = self.root / 'elsewhere'
         external.write_text('[]', encoding='utf-8')
-        self.registry.symlink_to(external)
+        try:
+            self.registry.symlink_to(external)
+        except OSError as exc:
+            if os.name == 'nt' and getattr(exc, 'winerror', None) == 1314:
+                self.skipTest('Windows denied symlink creation')
+            raise
         self.assertEqual(self.snapshot()['sources']['registry']['state'], 'unreadable')

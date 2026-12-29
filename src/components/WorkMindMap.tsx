@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLang } from '@/i18n'
 import DragonAvatar from '@/components/DragonAvatar'
+import { STAFF, toolId } from '@/lib/officeStudio'
+import StationIcon from './StationIcon'
 import {
   anchorPoint,
   branchPath,
@@ -18,6 +20,17 @@ import {
 import type { DispatchRecord, HubProject, ToolStatus } from '@/types/data'
 import './work-mind-map.css'
 
+function StaffFace({ tool, state, paused }: { tool: string | null; state: string; paused: boolean }) {
+  const person = STAFF.find(member => tool && member.key === toolId(tool))
+  if (!person) return <DragonAvatar tool={tool} status={state} paused={paused} />
+  return <span className={'wm-dragon wm-dragon--' + (state === 'rate_limited' ? 'resting' : state)} aria-hidden>
+    <span className="wm-studio-face" style={{
+      backgroundPosition: (person.seat % 4 * 100 / 3) + '% ' + (person.seat > 3 ? '100%' : '0%'),
+    }} />
+    <span className="wm-dragon-state" />
+  </span>
+}
+
 interface Props {
   tools: Record<string, ToolStatus> | null
   projects: HubProject[] | null
@@ -25,6 +38,7 @@ interface Props {
   dispatchReadState: 'idle' | 'loading' | 'ready' | 'error'
   dispatchLastSuccess: string | null
   onRefresh: () => void
+  onInspect?: (id: string) => void
   runtimeSessions?: DispatchRecord[]
   snapshotFresh?: boolean
   sourceAvailable?: boolean
@@ -39,7 +53,7 @@ const PAGE_SIZE = 8
 const MIN_SCENE = 760
 const EMPTY_LAYOUT: Layout = { viewport: 0, height: 0, branches: [] }
 
-export default function WorkMindMap({ tools, projects, dispatches, runtimeSessions = [], dispatchReadState, dispatchLastSuccess, snapshotFresh = true, sourceAvailable = true, registryAvailable = true, onRefresh }: Props) {
+export default function WorkMindMap({ tools, projects, dispatches, runtimeSessions = [], dispatchReadState, dispatchLastSuccess, snapshotFresh = true, sourceAvailable = true, registryAvailable = true, onRefresh, onInspect }: Props) {
   const lang = useLang()
   const text = (zh: string, en: string) => lang === 'en' ? en : zh
   const model = useMemo(() => buildWorkMindMap(tools ?? {}, projects ?? [], dispatches, runtimeSessions), [tools, projects, dispatches, runtimeSessions])
@@ -335,7 +349,7 @@ export default function WorkMindMap({ tools, projects, dispatches, runtimeSessio
                         title={`${toolLabel(item)} · ${connectionStatus} · ${toolActivity(item)} · ${taskStatus(item)}`}
                         onClick={() => selectNode(item.id)}
                       >
-                        <DragonAvatar tool={item.tool} status={branchState(item)} paused={paused} />
+                        <StaffFace tool={item.tool} state={branchState(item)} paused={paused} />
                         <span className="wm-node-copy"><strong>{toolLabel(item)}</strong><small>{taskStatus(item)}</small></span>
                         <span className="wm-arrow" aria-hidden="true">↗</span>
                       </button>
@@ -347,7 +361,7 @@ export default function WorkMindMap({ tools, projects, dispatches, runtimeSessio
 
                 <div className="wm-center" data-wm-observe="center">
                   <button ref={hubRef} type="button" data-wm-hub="hub" className={`wm-hub${selectedId === null ? ' wm-hub--selected' : ''}`} aria-pressed={selectedId === null} onClick={() => selectNode(null)}>
-                    <span className="wm-hub-orbit" aria-hidden="true"><span>✳</span></span>
+                    <span className="wm-office-view" aria-hidden="true" />
                     <strong>{text('工作中樞', 'Work hub')}</strong>
                     <small>AI WORKSPACE</small>
                   </button>
@@ -368,7 +382,7 @@ export default function WorkMindMap({ tools, projects, dispatches, runtimeSessio
                         title={`${item.title} · ${text('專案狀態（來源）', 'Project status (source)')}：${labelStatus(item.status)}${item.next_step ? ` · ${item.next_step}` : ''}`}
                         onClick={() => selectNode(item.id)}
                       >
-                        <span className="wm-project-mark" aria-hidden="true">◇</span>
+                        <StationIcon name="devspace" size={32} />
                         <span className="wm-node-copy"><strong>{item.title}</strong><small>{labelStatus(item.status)}{item.needs_handoff ? ` · ${text('需要接力', 'Handoff needed')}` : ''}</small></span>
                         <span className="wm-arrow" aria-hidden="true">↗</span>
                       </button>
@@ -390,7 +404,10 @@ export default function WorkMindMap({ tools, projects, dispatches, runtimeSessio
             <div className="wm-detail-title"><span className="wm-index">TOOL</span><h3>{toolLabel(selectedTool)}</h3></div>
             <p className="wm-detail-meta">{connectionStatus} · {toolActivity(selectedTool)}</p>
             <p className="wm-detail-meta">{taskStatus(selectedTool)}</p>
-            {selectedTool.tasks.length > 0 ? <ul className="wm-tasks">{selectedTool.tasks.slice(0, taskLimit).map((task, index) => <li key={`${task.id}:${index}`}><span className={`wm-task-state is-${task.state}`}>{taskStateLabel(task.state)}{snapshotSuffix}</span><span>{task.task || text('未提供任務內容', 'No task description')}{task.detail && <small className="block text-mute3">{task.detail}</small>}</span></li>)}</ul> : <p className="wm-empty">{noDispatchData ? text('派工資料尚未確認。', 'Dispatch data is unconfirmed.') : stale ? text('上次資料沒有進行中或等待中的任務。', 'The last snapshot had no running or waiting tasks.') : text('目前沒有進行中或等待中的任務資料。', 'No running or waiting task data.')}</p>}
+            {selectedTool.tasks.length > 0 ? <ul className="wm-tasks">{selectedTool.tasks.slice(0, taskLimit).map((task, index) => <li key={`${task.id}:${index}`}><span className={`wm-task-state is-${task.state}`}>{taskStateLabel(task.state)}{snapshotSuffix}</span><span>{task.task || text('未提供任務內容', 'No task description')}{task.detail && <small className="block text-mute3">{task.detail}</small>}
+                {task.source === 'registry' && onInspect && <button type="button" className="mt-1 block break-all text-left text-xs underline underline-offset-2"
+                  onClick={() => onInspect(task.id)}>{text('查看工作紀錄', 'Inspect history')}{task.receiptId ? ' · ' + task.receiptId : ''}</button>}
+              </span></li>)}</ul> : <p className="wm-empty">{noDispatchData ? text('派工資料尚未確認。', 'Dispatch data is unconfirmed.') : stale ? text('上次資料沒有進行中或等待中的任務。', 'The last snapshot had no running or waiting tasks.') : text('目前沒有進行中或等待中的任務資料。', 'No running or waiting task data.')}</p>}
             {taskLimit < selectedTool.tasks.length && <button type="button" className="wm-more wm-more-tasks" onClick={() => setTaskLimit((n) => n + PAGE_SIZE)}>{text('顯示更多任務', 'Show more tasks')}（{selectedTool.tasks.length - taskLimit}）</button>}
           </>
         ) : selectedProject ? (

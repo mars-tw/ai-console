@@ -1,4 +1,5 @@
 /* eslint-disable react-refresh/only-export-components -- focused tests cover the import safety decisions */
+import { isPreview } from '@/lib/preview'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { t, useLang } from '@/i18n'
 
@@ -54,6 +55,7 @@ export interface PreviewTarget {
   id: string
   label: string
   status: TargetPreviewStatus
+  location?: string
   reason?: string
 }
 
@@ -306,8 +308,25 @@ function StepBadge({ number, current, done, children }: {
   )
 }
 
+export function SkillConfirmation({ source, digest, targets, selected }: {
+  source: string; digest: string; targets: PreviewTarget[]; selected: string[]
+}) {
+  const en = useLang() === 'en'
+  const chosen = targets.find(target => selected.includes(target.id))
+  const conflicts = targets.filter(target => target.status === 'installed' || target.status === 'conflict')
+  return <dl className="mt-4 grid gap-3 border-t border-line pt-3 text-sm sm:grid-cols-[8rem_minmax(0,1fr)]">
+    <dt className="text-mute2">{en ? 'Source' : '來源'}</dt><dd className="break-all">{source}</dd>
+    <dt className="text-mute2">{en ? 'Destination' : '安裝位置'}</dt><dd className="break-all font-mono">{chosen?.location || (en ? 'Not confirmed' : '尚未確認')}</dd>
+    <dt className="text-mute2">SHA-256</dt><dd className="break-all font-mono text-xs leading-5">{digest}</dd>
+    <dt className="text-mute2">{en ? 'Same-name skills' : '同名技能'}</dt>
+    <dd>{conflicts.length ? conflicts.map(target => <div key={target.id}>{target.label} · {target.status === 'installed'
+      ? (en ? 'Identical copy kept' : '相同版本，保留原檔')
+      : (en ? 'Different content, excluded' : '內容不同，已排除')}</div>) : (en ? 'No matches found' : '未發現同名技能')}</dd>
+  </dl>
+}
+
 export default function SkillCenter({ onOpenSetup }: { onOpenSetup?: () => void } = {}) {
-  useLang()
+  const en = useLang() === 'en'
   const [catalog, setCatalog] = useState<SkillsResponse | null>(null)
   const [catalogBusy, setCatalogBusy] = useState(true)
   const [catalogError, setCatalogError] = useState('')
@@ -480,7 +499,13 @@ export default function SkillCenter({ onOpenSetup }: { onOpenSetup?: () => void 
   }
 
   const install = async () => {
+    if (isPreview()) return
     if (!packagePayload || !preview?.skill?.digest || operation.current || installResult || selectedTargets.length !== 1) return
+    const destination = preview.targets?.find(target => selectedTargets.includes(target.id))
+    if (destination?.status !== 'available' || !destination.location) {
+      setError(en ? 'Check the destination again.' : '請重新預覽並確認安裝位置。')
+      return
+    }
     operation.current = 'install'
     setBusy(true)
     setError('')
@@ -490,7 +515,8 @@ export default function SkillCenter({ onOpenSetup }: { onOpenSetup?: () => void 
       const data = await apiJson<InstallResponse>('/api/skills/import', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...packagePayload, targets: selectedTargets, previewDigest: preview.skill.digest }),
+        body: JSON.stringify({ ...packagePayload, targets: selectedTargets, previewDigest: preview.skill.digest,
+          previewLocation: destination.location }),
       })
       if (!data.ok && (data.code === 'PREVIEW_STALE' || data.code === 'PREVIEW_REQUIRED')) {
         operation.current = null
@@ -574,6 +600,7 @@ export default function SkillCenter({ onOpenSetup }: { onOpenSetup?: () => void 
 
         <section className="rounded-xl border border-line2 bg-panel p-4 sm:p-5" aria-labelledby="import-title">
           <h2 id="import-title" className="text-lg font-semibold">{t('匯入 AI 技能')}</h2>
+          {isPreview() && <p className="mt-2 text-sm text-mute2">{t('預覽版不安裝技能')}</p>}
           <p className="mt-1 text-xs text-mute2">{t('不需要輸入路徑或開啟終端機；依照三步驟確認後才會安裝。')}</p>
           <p className="mt-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/20 dark:text-amber-300">
             {t('所有匯入包都視為不受信任文件：只檢查與複製檔案，不執行程式、不啟用 hook，也不會因資料夾存在就宣稱技能可用。')}
@@ -739,6 +766,10 @@ export default function SkillCenter({ onOpenSetup }: { onOpenSetup?: () => void 
                 <h3 className="text-base font-semibold">{t('確認安裝')}</h3>
                 <p className="mt-1 text-sm">{t('技能：')}<strong>{preview.skill.name}</strong></p>
                 <p className="mt-1 text-sm text-mute2">{t('目標 AI：{targets}', { targets: (preview.targets || []).filter((target) => selectedTargets.includes(target.id)).map((target) => targetLabel(target.id, target.label)).join('、') })}</p>
+                <SkillConfirmation source={sourceKind === 'starter' ? (en ? 'Built-in · ' : '內建範例 · ') + preview.skill.name
+                  : packagePayload?.kind === 'installed' ? packagePayload.source + ' / ' + packagePayload.name
+                  : sourceKind === 'zip' ? pickedFiles[0]?.name || 'ZIP' : pickedFiles[0] ? filePath(pickedFiles[0]).split('/')[0] : '—'}
+                  digest={preview.skill.digest || ''} targets={preview.targets ?? []} selected={selectedTargets} />
                 <p className="mt-3 text-xs text-mute2">{t('按下後只會複製已預覽的檔案，不會覆寫同名技能，也不會執行技能內容。')}</p>
                 {(preview.targets || []).some((target) => selectedTargets.includes(target.id) && target.toolInstalled !== true) && <p className="mt-2 text-sm text-amber-700 dark:text-amber-300">{t('這次只準備技能檔案；AI 尚未安裝，安裝並登入後才能測試。')}</p>}
               </div>
@@ -780,8 +811,8 @@ export default function SkillCenter({ onOpenSetup }: { onOpenSetup?: () => void 
                 {installResult ? (
                   <button className="rounded-md bg-ink px-4 py-2 text-sm text-invink hover:bg-ink2" onClick={resetWizard}>{t('匯入另一個技能')}</button>
                 ) : (
-                  <button className="rounded-md bg-ink px-5 py-2 text-sm font-medium text-invink hover:bg-ink2 disabled:opacity-40" disabled={busy} onClick={() => void install()}>
-                    {busy ? t('正在安裝…') : t('確認並安裝到所選 AI')}
+                  <button className="rounded-md bg-ink px-5 py-2 text-sm font-medium text-invink hover:bg-ink2 disabled:opacity-40" disabled={busy || isPreview()} onClick={() => void install()}>
+                    {isPreview() ? t('預覽版不安裝技能') : busy ? t('正在安裝…') : t('確認並安裝到所選 AI')}
                   </button>
                 )}
               </div>

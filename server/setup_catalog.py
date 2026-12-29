@@ -4,32 +4,35 @@ from __future__ import annotations
 import shutil
 import sys
 
-TOOL_GUIDES = (
-    ('qwen', 'Qwen Code', 'https://qwenlm.github.io/qwen-code-docs/en/',
-     '開啟官方安裝指引，完成安裝後在 Qwen 內登入，再回來重新檢查。'),
-    ('kimi', 'Kimi Code', 'https://www.kimi.ai/zh-hant/help/kimi-code/cli-getting-started',
-     '依官方指引安裝，在 Kimi 內完成登入，再回來重新檢查。'),
-    ('grok', 'Grok', 'https://grok.com/',
-     '先安裝並登入 Grok 工具；控制台只檢查程式是否可啟動，不會讀取登入憑證。'),
-    ('codex', 'Codex', 'https://developers.openai.com/codex/cli/',
-     '依官方指引安裝 Codex，開啟後完成登入，再回來重新檢查。'),
-    ('claude', 'Claude Code', 'https://code.claude.com/docs/en/quickstart',
-     '依官方指引安裝 Claude Code，開啟後完成登入，再回來重新檢查。'),
-    ('gemini', 'ANTIGRAVITY', 'https://antigravity.google/download',
-     '先完成 Antigravity 的安裝與登入，再回來檢查工具狀態。'),
-    ('cursor', 'Cursor', 'https://cursor.com/download',
-     '安裝並登入 Cursor；終端工具需要在開啟後繼續操作。'),
-)
+from connectors.registry import TOOL_GUIDES, disabled_dispatch, load_connectors
+
+
+def chat_counts(catalog: dict) -> dict | None:
+    """Project only counts. Missing data is different from an empty catalogue."""
+    if not isinstance(catalog, dict) or catalog.get('ok') is not True or catalog.get('loadError'):
+        return None
+    rows = catalog.get('connections')
+    if not isinstance(rows, list):
+        return None
+    verified = needs_key = 0
+    for row in rows:
+        if not isinstance(row, dict):
+            return None
+        credential = row.get('credentialStatus')
+        model = row.get('model')
+        if credential == 'missing':
+            needs_key += 1
+        elif (credential in ('memory', 'environment', 'not_set')
+              and row.get('status') == 'reply_verified'
+              and isinstance(model, str) and model.strip() and row.get('verifiedModel') == model):
+            verified += 1
+    return {'saved': len(rows), 'verified': verified, 'needsKey': needs_key}
 
 
 def setup_catalog(available, models, connections, *, lmstudio_installed=False,
-                  tailscale_available=False, readiness=None):
+                  tailscale_available=False, readiness=None, tool_rows=None):
     """Executable discovery is deliberately not promoted to login/inference proof."""
-    tools = [{
-        'id': key, 'label': label, 'installed': bool(available(key)),
-        'authStatus': 'unknown', 'capabilities': {'chat': False, 'dispatch': True},
-        'installUrl': url, 'setupHint': hint,
-    } for key, label, url, hint in TOOL_GUIDES]
+    tools = load_connectors(available).tools() if tool_rows is None else tool_rows
     result = {
         'ok': True,
         'tools': tools,
@@ -58,10 +61,7 @@ def setup_catalog(available, models, connections, *, lmstudio_installed=False,
         local = readiness.get('local')
         if isinstance(local, dict):
             result['local'] = dict(local)
-        result['dispatch'] = readiness
-        result['auto'] = readiness.get('auto')
-        result['ready'] = readiness.get('ready') is True
-        result['reason'] = readiness.get('reason', '')
-        if readiness.get('nextAction'):
-            result['nextAction'] = readiness['nextAction']
+        legacy = disabled_dispatch(readiness)
+        result.update({key: legacy[key] for key in ('auto', 'ready', 'reason', 'nextAction')})
+        result['dispatch'] = legacy
     return result

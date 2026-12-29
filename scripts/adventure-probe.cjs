@@ -40,7 +40,34 @@ app.once('browser-window-created', (_, win) => {
           folderPicker: selected === 'sample-folder' && canceled === null,
           desktopIpc: typeof notify === 'boolean' && !window.require && !window.process }
       })
-      await win.loadURL(origin + '/?view=rpg')
+      let office = false
+      if (manifest.releaseChannel === 'candidate') {
+        const ready = await evaluate(async () => {
+          for (let i = 0; i < 120; i++) {
+            if (document.querySelector('.cc-item')) return true
+            await new Promise(resolve => setTimeout(resolve, 100))
+          }
+          return false
+        })
+        if (!ready) throw new Error('Missing connection center')
+        app.emit('second-instance', {}, ['sample','--office'])
+        office = await evaluate(async () => {
+          for (let i = 0; i < 120; i++) {
+            if (document.querySelector('[data-room-image=ready]')) {
+              const field = document.querySelector('#studio-draft')
+              Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field,'draft fixture')
+              field.dispatchEvent(new Event('input',{ bubbles: true }))
+              return document.querySelectorAll('[data-seat]').length === 7
+                && document.querySelector('.studio-interior').naturalWidth >= 1600
+            }
+            await new Promise(resolve => setTimeout(resolve, 100))
+          }
+          return false
+        })
+        app.emit('second-instance', {}, ['sample','--adventure'])
+      } else {
+        await win.loadURL(origin + '/?view=rpg')
+      }
       ensureOrigin()
       const progress = await evaluate(async () => {
         async function wait(selector) {
@@ -65,6 +92,18 @@ app.once('browser-window-created', (_, win) => {
         return { adventure: encounter.allies.length === 1, camp: encounter.expedition.camp === true
           && encounter.expedition.stage === 1, turn: encounter.tick }
       })
+      if (manifest.releaseChannel === 'candidate') {
+        app.emit('second-instance', {}, ['sample','--office'])
+        const retained = await evaluate(async () => {
+          for (let i=0; i<120; i++) {
+            const field = document.querySelector('#studio-draft')
+            if (field) return field.value === 'draft fixture'
+            await new Promise(resolve => setTimeout(resolve, 100))
+          }
+          return false
+        })
+        office = office && retained
+      }
       await win.loadURL(origin + '/?view=rpg')
       ensureOrigin()
       const restoredTurn = await evaluate(async () => {
@@ -76,7 +115,7 @@ app.once('browser-window-created', (_, win) => {
         }
         return -1
       })
-      const receipt = { ...ipc, ...progress, backendIdentity: ipc.health && ipc.version === manifest.version, electron: process.versions.electron,
+      const receipt = { ...ipc, ...progress, office, backendIdentity: ipc.health && ipc.version === manifest.version, electron: process.versions.electron,
         hiddenStartup: !win.isVisible(), saveReload: progress.turn > 0 && restoredTurn === progress.turn,
         folderPicker: ipc.folderPicker && pickerAvailable && pickerCount === 2 }
       fs.writeFileSync(path.join(home, 'proof.json'), JSON.stringify(receipt), { flag: 'wx' })

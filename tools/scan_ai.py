@@ -390,6 +390,10 @@ def read_conversation_records(path: Path, *, max_bytes=JSON_BYTES,
                     try:
                         yield from _json_records(json.loads(line))
                     except (ValueError, RecursionError):
+                        # A bounded prefix can end mid-record. A complete bad
+                        # line is evidence of a partial import, not an empty file.
+                        if line.strip() and not limited and 'invalid-line' not in result['reasons']:
+                            result['reasons'].append('invalid-line')
                         continue
             rows = lines()
         for row in rows:

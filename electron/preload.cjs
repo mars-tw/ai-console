@@ -12,7 +12,19 @@ contextBridge.exposeInMainWorld('acSetup', {
   chooseDirectory: () => ipcRenderer.invoke('setup:choose-directory'),
 })
 
+contextBridge.exposeInMainWorld('acPreview', {
+  onSelectView(callback) {
+    const receive = (_event, view) => {
+      if (view === 'office' || view === 'rpg') callback(view)
+    }
+    ipcRenderer.on('preview:select-view', receive)
+    return () => ipcRenderer.removeListener('preview:select-view', receive)
+  },
+})
+
 contextBridge.exposeInMainWorld('acOpenCode', {
+  discover: () => ipcRenderer.invoke('opencode:discover'),
+  heartbeat: () => ipcRenderer.invoke('opencode:heartbeat'),
   status: () => ipcRenderer.invoke('opencode:status'),
   open: (input) => ipcRenderer.invoke('opencode:open', input),
   reconnect: (input) => ipcRenderer.invoke('opencode:reconnect', input),

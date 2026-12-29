@@ -18,7 +18,8 @@ HERO = "ac_rpg_hero_v1"
 BATTLE = "ac_rpg_battle_v1"
 
 
-def verify(dist, executable, screenshots):
+def verify(dist, executable, screenshots, legacy_dist=None):
+    assert legacy_dist != dist
     assert (dist / "index.html").is_file(), "Run npm run build first"
     errors = []
     scripts = set()
@@ -90,7 +91,7 @@ def verify(dist, executable, screenshots):
         page.goto(ORIGIN + "?view=rpg")
         game.wait_for()
         assert any(s.startswith("Adventure-") for s in scripts)
-        assert game.locator("[data-tab]").count() == 9
+        assert game.locator("[data-tab]").count() == 10
         assert game.locator(".ember-routes button").count() == 8
         for mode, count in [("地城", 5), ("野外", 8), ("遠征", 8)]:
             button(mode).click()
@@ -101,13 +102,56 @@ def verify(dist, executable, screenshots):
                 route.click()
                 assert start.is_disabled() == (route.get_attribute("class") == "is-locked")
         assert game.locator(".ember-tier button").last.is_disabled()
+        assert game.locator("svg").count() == 0
+        game.locator(".ember-world").click()
+        assert game.locator("[data-landmark]").count() == 8
+        shot("world-map")
+        game.locator("[data-landmark=forest]").click()
+        button("追蹤這一章").click()
+        assert state()["guild"]["tracked"] == "forest"
+        game.locator("[data-travel=forest]").click()
+        assert start.is_disabled()
+        game.locator("[data-zone=meadow]").click()
+        tab("hero")
+        for path in ("faith", "ranged", "magic", "melee"):
+            game.locator("[data-job=" + path + "]").click()
+            assert state()["guild"]["path"] == path
+        game.locator("[data-tactic=manual]").click()
+        shot("hero-class")
+        tab("skills")
+        assert game.locator("[data-ability] [data-sheet=spells]").count() == 16
+        assert game.locator("[data-train=cleave]").is_disabled()
+        shot("adventure-skills")
+        before = state()
+        for lang in ("English", "繁體中文"):
+            switch(lang)
+            for ability in game.locator(".skill-select").all():
+                if ability.get_attribute("aria-expanded") == "false":
+                    ability.click()
+                description = game.locator(".skill-info").inner_text()
+                assert "MP" in description
+                if lang == "English":
+                    assert not re.search(r"[\u3400-\u9fff]", description), description
+        assert state() == before, "Inspection spent points"
+        for _ in range(3):
+            game.locator("[data-train=slash]").click()
+        assert state()["loadouts"][0]["skills"]["slash"] == 3
+        assert game.locator("[data-ability=cleave]").get_attribute("data-locked") == "false"
+        assert game.locator("[data-train]:enabled").count() == 0
         tab("hero")
         button("套用配點").click()
         assert sum(state()["loadouts"][0]["attrs"].values()) == 5
         tab("party")
         button("自動組隊").click()
         assert len(state()["party"]) == 3
-        tab("bag")
+        tab("gear")
+        assert game.locator("[data-choose-slot]").count() == 8
+        shot("adventure-gear")
+        game.locator("[data-choose-slot=main]").click()
+        before = state()
+        game.locator(".gear-compare").first.click()
+        assert game.locator(".gear-comparison [data-delta]").count() == 7
+        assert state() == before
         button("鎖定").first.click()
         assert state()["bag"][0]["locked"]
         tab("trail")
@@ -168,6 +212,9 @@ def verify(dist, executable, screenshots):
         shot("screenshot-battle")
         page.keyboard.press("g")
         assert state(BATTLE)["guarding"]
+        assert state(BATTLE)["artState"]["charge"] == 100
+        page.keyboard.press("r")
+        page.wait_for_function("() => !localStorage.ac_rpg_battle_v1 || JSON.parse(localStorage.ac_rpg_battle_v1).artState.charge < 100")
         game.locator(".ember-complete").wait_for(timeout=30000)
         report = state()["trails"]["last"]
         assert report["won"] and report["stars"] == 7 and report["tickets"] == 3
@@ -176,6 +223,19 @@ def verify(dist, executable, screenshots):
         button("英雄").click()
         assert game.locator(".is-heroic").is_visible()
         button("普通").click()
+        tab("journal")
+        game.locator("[data-landmark=meadow]").click()
+        before = state()
+        game.locator("[data-claim=meadow]").click()
+        assert state()["gold"] == before["gold"] + 55
+        assert state()["guild"]["redeemed"] == ["meadow"]
+        assert state()["guild"]["mastery"]["melee"] == 4
+        page.reload()
+        game.wait_for()
+        tab("journal")
+        game.locator("[data-landmark=meadow]").click()
+        assert game.locator("[data-claim=meadow]").count() == 0
+        assert state()["gold"] == before["gold"] + 55
 
         # Check that switching workbench pages hands off one battle exactly once.
         tab("hero")
@@ -186,6 +246,21 @@ def verify(dist, executable, screenshots):
         game.locator(".ember-orders").wait_for()
         page.keyboard.press("f")
         assert state(BATTLE)["focus"] == state(BATTLE)["foes"][0]["uid"]
+        scene = game.locator(".ember-scene canvas")
+        # Pointer hit testing must reflect both the cropped desktop stage and
+        # the full-height compact stage. The first meadow fight has a single slime.
+        for width in (1320, 390):
+            page.set_viewport_size(dict(width=width, height=920))
+            scene.scroll_into_view_if_needed()
+            page.wait_for_timeout(150)
+            box = scene.bounding_box()
+            zoom = box["width"] / 480
+            point = dict(x=310 * zoom, y=190 * zoom - max(0, 270 * zoom - box["height"]) * .81)
+            scene.click(position=point)
+            assert not state(BATTLE).get("focus")
+            scene.click(position=point)
+            assert state(BATTLE)["focus"] == state(BATTLE)["foes"][0]["uid"]
+        page.set_viewport_size(dict(width=1320, height=920))
         page.keyboard.press("g")
         assert state(BATTLE)["guarding"]
         page.keyboard.press("0")
@@ -234,7 +309,7 @@ def verify(dist, executable, screenshots):
         page.once("dialog", lambda dialog: dialog.accept())
         button("撤退").click()
 
-        keys = ["trail", "hero", "skills", "gear", "bag", "shop", "party", "gacha", "secret"]
+        keys = ["trail", "journal", "hero", "skills", "gear", "bag", "shop", "party", "gacha", "secret"]
         sizes = [(1280, 850), (1024, 720), (820, 820), (390, 844)]
         for language in ("繁體中文", "English"):
             switch(language)
@@ -245,11 +320,74 @@ def verify(dist, executable, screenshots):
                     assert game.evaluate("el => el.scrollWidth <= el.clientWidth + 1"), (language, key, width)
                     if language == "English":
                         assert not re.search(r"[\u3400-\u9fff]", game.inner_text()), (key, width)
+        # Decode the complete shipped set, including artwork for locked routes.
+        sheets = sorted((dist / "office/illustrated").glob("*.webp"))
+        assert len(sheets) >= 23
+        results = page.evaluate("""async paths => {
+          const dimensions = {}
+          for (const path of paths) {
+            const image = new Image()
+            image.src = path
+            await image.decode()
+            dimensions[path] = [image.naturalWidth, image.naturalHeight]
+          }
+          return dimensions
+        }""", ["/office/illustrated/" + f.name for f in sheets])
+        for path, (w, h) in results.items():
+            assert w >= 1200 and h >= 700, (path, w, h)
         context.close()
+        if legacy_dist:
+            # Exercise the actual previous app's exporter, then select the file
+            # in a brand new user profile. Never read the installed user's save.
+            current_dist = dist
+            for dist in (legacy_dist, current_dist):
+                assert (dist / "index.html").is_file()
+                previous = dist == legacy_dist
+                context = browser.new_context(locale="zh-TW", reduced_motion="reduce", service_workers="block")
+                context.route("**/*", respond)
+                page = context.new_page()
+                page.on("pageerror", lambda err: errors.append(str(err)))
+                page.set_default_timeout(12000)
+                page.add_init_script("let seed = 6724; Math.random = () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296")
+                page.goto(ORIGIN + "?view=rpg")
+                game = page.locator("[data-game=ember-trails]")
+                camp = game.locator(".ember-camp")
+                tab("hero")
+                if previous:
+                    button("套用配點").click()
+                    tab("party")
+                    button("自動組隊").click()
+                    tab("bag")
+                    button("鎖定").first.click()
+                    tab("trail")
+                    game.locator(".ember-main .ember-cta").click()
+                    camp.wait_for()
+                    tab("hero")
+                    with page.expect_download() as download:
+                        button("匯出備份").click()
+                    old = Path(tmp) / "previous.json"
+                    download.value.save_as(old)
+                    payload = json.loads(old.read_bytes())
+                    assert "artState" not in payload["battle"]
+                    assert payload["hero"]["bag"][0]["locked"] and len(payload["hero"]["party"]) == 3
+                else:
+                    game.locator("input[type=file]").set_input_files(old)
+                    button("確認還原").click()
+                    camp.wait_for()
+                    page.reload()
+                    camp.wait_for()
+                    for key in ("loadouts", "active", "bag", "level", "xp", "party", "gold", "potions", "kills"):
+                        assert payload["hero"][key] == state()[key], key
+                    assert state(BATTLE)["expedition"] == payload["battle"]["expedition"]
+                    assert state(BATTLE)["tick"] == payload["battle"]["tick"]
+                    game.locator("[data-choice=edge]").click()
+                    camp.wait_for()
+                    assert state(BATTLE)["expedition"]["stage"] == 2
+                context.close()
         browser.close()
         assert not errors, errors
-        print(json.dumps({"tiers": 2, "zones": 8, "dungeons": 5, "firstClear": report["won"],
-                          "backup": True, "background": True, "windowHandoff": True, "viewsChecked": len(keys) * len(sizes) * 2}))
+        print(json.dumps({"careers": 4, "skills": 16, "mapLandmarks": 8, "pointerFocus": True, "artSheets": len(results), "questClaim": True, "signature": True, "gearPreview": True, "tiers": 2, "zones": 8, "dungeons": 5, "firstClear": report["won"],
+                          "backup": True, "legacyMigration": bool(legacy_dist), "background": True, "windowHandoff": True, "viewsChecked": len(keys) * len(sizes) * 2}))
 
 
 if __name__ == "__main__":
@@ -257,5 +395,6 @@ if __name__ == "__main__":
     cli.add_argument("--dist", type=Path, default=ROOT / "dist")
     cli.add_argument("--browser", help="Chromium executable, otherwise use Playwright's default")
     cli.add_argument("--screenshots", type=Path, help="Optional directory for fixture-only screenshots")
+    cli.add_argument("--legacy-dist", type=Path, help="Optional v1.10.1 dist for a cross-version save test")
     args = cli.parse_args()
-    verify(args.dist.resolve(), args.browser, args.screenshots)
+    verify(args.dist.resolve(), args.browser, args.screenshots, args.legacy_dist.resolve() if args.legacy_dist else None)

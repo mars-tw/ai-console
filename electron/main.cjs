@@ -13,18 +13,21 @@ const fs = require('fs')
 const os = require('os')
 const http = require('http')
 const { expectedIdentity, probeHealth, ensureBackend, captureStartupDiagnostics, trustedSender } = require('./startup.cjs')
+const { desktopProfile, configurePreview, previewBackend } = require('./preview.cjs')
+
+const { preview, port: PORT, appUrl: APP_URL, startUrl: START_URL } = desktopProfile(process.argv, process.env, require('../package.json').releaseChannel)
+const ownedPreview = preview ? previewBackend() : null
+const firstInstance = !preview || configurePreview(app, () => win)
+if (ownedPreview) app.on('will-quit', () => ownedPreview.close())
 
 // Windows 的通知中心（Action Center）依賴 AppUserModelId 來歸屬與顯示通知。
 // 如果沒有設定，Windows 無法識別發送通知的應用程式身份，導致 Toast 通知被系統靜默丟棄。
 if (process.platform === 'win32') {
-  app.setAppUserModelId('tw.mars.ai-console')
+  app.setAppUserModelId(preview ? 'tw.mars.ai-console.preview' : 'tw.mars.ai-console')
 }
 
-const PORT = 5177
-const APP_URL = `http://127.0.0.1:${PORT}/`
-const START_URL = process.argv.includes('--devspace') ? `${APP_URL}?view=devspace` : APP_URL
 const API = path.join(__dirname, '..', 'server', 'api.py')
-const LOG = path.join(os.tmpdir(), 'ai-console-launch.log')
+const LOG = path.join(os.tmpdir(), preview ? 'ai-console-preview.log' : 'ai-console-launch.log')
 
 function log(msg) {
   const line = `${new Date().toISOString()}  ${msg}\n`
@@ -51,7 +54,11 @@ async function ensureServer() {
     launch: () => {
       const py = findPython()
       log('啟動本版伺服器')
-      const child = spawn(py, ['-B', '-X', 'utf8', API], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })
+      const args = ['-B', '-X', 'utf8', API]
+      const options = { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true }
+      const child = ownedPreview
+        ? ownedPreview.launch(spawn, py, args, options, process.env)
+        : spawn(py, args, options)
       child.on('error', () => {
         child.startupSpawnFailed = true
         child.startupFailureCode = 'SPAWN_FAILED'
@@ -67,7 +74,7 @@ async function ensureServer() {
 
 function errorPage(reason, failure = '') {
   const recovery = failure === 'conflict' || failure === 'HEALTH_UNVERIFIED' || failure === 'PORT_BIND_FAILED'
-    ? '<p>請先關閉其他控制台版本，確認本機 5177 連接埠未被占用後重新開啟。</p>'
+    ? '<p>請確認本機連接埠未被其他服務占用，再重新開啟控制台。一般版使用 5177，連線中心預覽版使用 5187。</p>'
     : failure === 'exit'
       ? '<p>本機服務已停止。請查看下方啟動日誌的診斷代碼後重新開啟控制台。</p>'
       : app.isPackaged
@@ -89,7 +96,7 @@ function errorPage(reason, failure = '') {
   <p>可從下方日誌查看啟動失敗原因：</p>
   <ul>
     <li>啟動日誌：<code>${LOG}</code></li>
-    ${app.isPackaged ? '' : '<li>手動啟動看錯誤訊息：<code>python server/api.py</code></li>'}
+    ${app.isPackaged ? '' : '<li>請從原本使用的啟動檔重新開啟控制台。</li>'}
     <li>指定 Python：設環境變數 <code>AI_CONSOLE_PYTHON</code> 指向可用的直譯器</li>
   </ul>
 </div>`
@@ -136,6 +143,10 @@ function wireChatGPT() {
     if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) return { ok: false }
     try {
       if (new URL(event.senderFrame.url).origin !== new URL(APP_URL).origin) return { ok: false }
+      if (process.platform === 'darwin' || process.platform === 'linux') {
+        await shell.openExternal('https://chatgpt.com/')
+        return { ok: true }
+      }
       const candidates = [
         path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Google', 'Chrome', 'Application', 'chrome.exe'),
         path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Google', 'Chrome', 'Application', 'chrome.exe'),
@@ -319,7 +330,7 @@ async function createWindow() {
     height: 840,
     minWidth: 900,
     minHeight: 600,
-    title: 'AI 控制台',
+    title: preview ? 'AI 控制台 2.0 · 本機候選版' : 'AI 控制台',
     // 打包版的工作列圖示由 electron-packager 的 --icon 決定，
     // 這裡是給開發時（npm run dev）用的，不然視窗會頂著 Electron 預設圖
     icon: path.join(__dirname, '..', 'build', 'icon.png'),
@@ -332,6 +343,7 @@ async function createWindow() {
       preload: path.join(__dirname, 'preload.cjs'),
     },
   })
+  if (preview) win.on('page-title-updated', event => event.preventDefault())
   win.on('close', (event) => { if (!confirmOwnedPtyExit()) event.preventDefault() })
 
   // Setup links open in the user's browser, never inside the privileged renderer.
@@ -373,9 +385,13 @@ async function createWindow() {
   win.loadURL(errorPage('伺服器有回應，但畫面一直載入失敗。'))
 }
 
-app.whenReady()
-  .then(createWindow)
-  .catch((e) => log(`createWindow 例外：${e && e.stack}`))
+if (firstInstance) {
+  app.whenReady()
+    .then(createWindow)
+    .catch((e) => log(`createWindow 例外：${e && e.stack}`))
+} else {
+  app.quit()
+}
 
 app.on('before-quit', (event) => {
   if (quitCleanupDone) return
@@ -394,5 +410,5 @@ app.on('before-quit', (event) => {
 })
 app.on('window-all-closed', () => app.quit())
 app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  if (firstInstance && BrowserWindow.getAllWindows().length === 0) createWindow()
 })

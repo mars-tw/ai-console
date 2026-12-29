@@ -5,6 +5,8 @@ import { buildStaticLayer } from '@/pixel/room'
 import { loadArt } from '@/pixel/props'
 import { AGENT_KEYS, loadSheets } from '@/pixel/sprites'
 import { BASE_H, BASE_W } from '@/pixel/theme'
+import { stateOf } from '@/lib/dispatchState'
+import { toolId } from '@/lib/officeStudio'
 import { World, type AgentInput } from '@/pixel/world'
 import type { DispatchRecord, ToolStatus } from '@/types/data'
 
@@ -85,7 +87,15 @@ export default function PixelOffice({ tools, dispatches, onPick }: Props) {
       renderer.draw(ctx, world, { ...viewRef.current, hover: hoverRef.current })
       raf = requestAnimationFrame(loop)
     }
-    raf = requestAnimationFrame(loop)
+    const updateVisibility = () => {
+      cancelAnimationFrame(raf)
+      if (!document.hidden) {
+        last = performance.now()
+        raf = requestAnimationFrame(loop)
+      }
+    }
+    document.addEventListener('visibilitychange', updateVisibility)
+    updateVisibility()
     // 開發用手動推進：瀏覽器把沒顯示的分頁的 rAF 停掉時，畫面會停在空白，
     // 沒有這個鉤子就沒辦法在自動化環境裡檢查算圖結果。
     // import.meta.env.DEV 在 production build 會被常數摺疊掉，整段不會進發行版。
@@ -103,7 +113,12 @@ export default function PixelOffice({ tools, dispatches, onPick }: Props) {
       }
     }
 
-    return () => { cancelAnimationFrame(raf); ro.disconnect(); worldRef.current = null }
+    return () => {
+      document.removeEventListener('visibilitychange', updateVisibility)
+      cancelAnimationFrame(raf)
+      ro.disconnect()
+      worldRef.current = null
+    }
   }, [])
 
   // 真實狀態 → 角色行為
@@ -111,7 +126,7 @@ export default function PixelOffice({ tools, dispatches, onPick }: Props) {
     const world = worldRef.current
     if (!world) return
     const live = new Map<string, string>()
-    for (const d of dispatches) if (d.alive && d.task) live.set(d.tool, d.task)
+    for (const d of dispatches) if (stateOf(d) === 'running' && d.task) live.set(toolId(d.tool), d.task)
     const inputs: Record<string, AgentInput> = {}
     for (const key of AGENT_KEYS) {
       const t = tools[key]

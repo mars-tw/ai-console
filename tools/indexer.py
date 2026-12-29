@@ -26,6 +26,7 @@ from pathlib import Path
 
 try:  # ``import tools.indexer`` package mode
     from .index_lock import conversation_index_lock
+    from .index_snapshot import Batch, fingerprint, source_id, valid_retry
     from .scan_ai import (is_excluded_candidate as scan_excluded_candidate,
                           is_excluded_dir as scan_excluded_dir,
                           is_excluded_file as scan_excluded_file,
@@ -35,6 +36,7 @@ try:  # ``import tools.indexer`` package mode
                           validate_extra_roots as scan_validate_roots)
 except ImportError:  # ``python tools/indexer.py`` / tools on sys.path
     from index_lock import conversation_index_lock
+    from index_snapshot import Batch, fingerprint, source_id, valid_retry
     from scan_ai import (is_excluded_candidate as scan_excluded_candidate,
                          is_excluded_dir as scan_excluded_dir,
                          is_excluded_file as scan_excluded_file,
@@ -1046,7 +1048,7 @@ SCAN_TTL = 7 * 86400
 LAST_SCAN_REPORT = {"complete": False, "reasons": ["not-scanned"], "cached": False}
 
 
-def discover_sources(force: bool = False, deep: bool = False, extra_roots=None) -> list[dict]:
+def discover_sources(force: bool = False, deep: bool = False, extra_roots=None, *, retry_ids=None) -> list[dict]:
     """回傳掃描到的來源（會用快取）"""
     global LAST_SCAN_REPORT
     cache = {}
@@ -1057,6 +1059,12 @@ def discover_sources(force: bool = False, deep: bool = False, extra_roots=None) 
                 cache = {}
         except (OSError, ValueError):
             pass
+    if retry_ids:
+        # Retry only knows stable ids from the last index. A client cannot
+        # supply a new directory, or turn a retry into another full scan.
+        return [row for row in cache.get('sources', []) if isinstance(row, dict)
+                and isinstance(row.get('root'), str)
+                and source_id({**row, 'discovered': True}) in retry_ids]
     if not force and not deep and not extra_roots and SOURCES_CACHE.exists():
         try:
             cache = json.loads(SOURCES_CACHE.read_text(encoding="utf-8"))
@@ -1326,16 +1334,18 @@ def _scan_options():
     import argparse
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--rescan", action="store_true")
+    parser.add_argument("--retry-source", action="append", default=[])
     parser.add_argument("--deep-scan", action="store_true")
     parser.add_argument("--scan-root", action="append", default=[])
     args, _ = parser.parse_known_args()
     return args
 
 
-def iter_source_documents(src, report, deadline, *, deep=False):
+def iter_source_documents(src, report, deadline, *, deep=False, batch=None):
     """Prune before traversal and keep SQLite conversations separate, within hard bounds."""
     root = Path(src["root"])
     if not scan_safe_path(root) or not root.is_dir():
+        report_reason(report, 'index-directory-read-error')
         return
     patterns = src.get("patterns") or [src["pattern"]]
     files = dirs = 0
@@ -1367,14 +1377,39 @@ def iter_source_documents(src, report, deadline, *, deep=False):
                 return
             files += 1
             try:
-                full = path.suffix.lower() in DB_EXT or path.stat().st_size <= FULL_PARSE_LIMIT
+                database = path.suffix.lower() in DB_EXT
+                full = database or path.stat().st_size <= FULL_PARSE_LIMIT
+                stamp = fingerprint(path, sqlite=database)
             except OSError:
                 report_reason(report, "index-file-read-error")
+                report.setdefault('failedFiles', set()).add(str(path))
                 continue
+            cached = batch.cached(source_id(src), path, stamp) if batch else None
+            if cached:
+                report['reusedFiles'] = report.get('reusedFiles', 0) + 1
+                for document_id, value in cached:
+                    yield path, document_id, value
+                continue
+            report['readFiles'] = report.get('readFiles', 0) + 1
             parsed = read_conversation_records(path, max_bytes=FULL_PARSE_LIMIT if full else HEAD_BYTES,
                                                deadline=deadline)
+            try:
+                if stamp != fingerprint(path, sqlite=database):
+                    raise OSError()
+            except OSError:
+                report_reason(report, 'index-file-changed')
+                report.setdefault('failedFiles', set()).add(str(path))
+                continue
+            if 'invalid-line' in parsed['reasons']:
+                report_reason(report, 'index-invalid-line')
+                report.setdefault('failedFiles', set()).add(str(path))
+                if batch and (source_id(src), str(path)) in batch.by_file:
+                    continue
+            parsed['fingerprint'] = stamp if not parsed['reasons'] else None
+            parsed['fileDocuments'] = 1
             if parsed["status"] in ("unsupported", "unreadable", "excluded"):
                 report_reason(report, "index-" + parsed["status"])
+                report.setdefault('failedFiles', set()).add(str(path))
                 report["indexSkippedFiles"] = report.get("indexSkippedFiles", 0) + 1
                 continue
             for reason in parsed["reasons"]:
@@ -1384,7 +1419,7 @@ def iter_source_documents(src, report, deadline, *, deep=False):
                 for record in parsed["records"]:
                     groups.setdefault(record.get("_conversation_id", ""), []).append(record)
                 for doc_id, records in groups.items():
-                    yield path, doc_id, {**parsed, "records": records}
+                    yield path, doc_id, {**parsed, "records": records, "fileDocuments": len(groups)}
             else:
                 yield path, None, parsed
 
@@ -1392,21 +1427,30 @@ def iter_source_documents(src, report, deadline, *, deep=False):
 def _build_index():
     t0 = time.time()
     args = _scan_options()
-    # Reject unsafe explicit roots before touching existing exported messages.
-    scan_validate_roots(args.scan_root)  # Includes explicit AI_CONSOLE_SCAN_DIRS settings.
-    CONV_DIR.mkdir(parents=True, exist_ok=True)
-    # 清掉舊匯出
-    for old in CONV_DIR.glob("*.json"):
-        old.unlink()
+    retry = valid_retry(args.retry_source)
+    if retry and (args.scan_root or args.deep_scan):
+        raise ValueError('重試來源時不可擴大搜尋範圍。')
+    if not retry:
+        scan_validate_roots(args.scan_root)
+    with Batch(CONV_DIR, _atomic_write_json, args.retry_source) as batch:
+        return _collect_index(args, batch, t0)
 
-    conversations = []
-    used_ids = set()
-    codex_threads, codex_children, codex_cards, codex_state = load_codex_threads()
-    claude_desktop = load_claude_desktop()
-    kimi_desktop, kimi_catalog_ok = load_kimi_desktop()
-    kimi_catalog, _kimi_state_available = load_kimi_catalog(
-        desktop=kimi_desktop, desktop_ok=kimi_catalog_ok)
-    qwen_catalog, qwen_catalog_available = load_qwen_catalog()
+
+def _collect_index(args, batch, t0):
+    retry = batch.retry
+    def selected(tool):
+        return not retry or tool in retry
+    conversations = batch.kept()
+    used_ids = {row['id'] for row in conversations}
+    codex_threads, codex_children, codex_cards, codex_state = (
+        load_codex_threads() if selected('codex') else ({}, set(), {}, {}))
+    claude_desktop = load_claude_desktop() if selected('claude') else {}
+    kimi_catalog = {}
+    if selected('kimi'):
+        kimi_desktop, kimi_catalog_ok = load_kimi_desktop()
+        kimi_catalog, _kimi_state_available = load_kimi_catalog(
+            desktop=kimi_desktop, desktop_ok=kimi_catalog_ok)
+    qwen_catalog, qwen_catalog_available = load_qwen_catalog() if selected('qwen') else ({}, False)
     seen_codex_cards = set()
     seen_codex_state = set()
     seen_claude_cards = set()
@@ -1414,23 +1458,40 @@ def _build_index():
     seen_qwen_cards = set()
 
     # 自動發現：掃描全機，把已知來源沒涵蓋到的補進來
+    discovered_rows = (discover_sources(retry_ids=retry) if any(s.startswith('extra-') for s in retry)
+                       else [] if retry else discover_sources(args.rescan or args.deep_scan or bool(args.scan_root),
+                                                               deep=args.deep_scan, extra_roots=args.scan_root))
     sources, discovered = merge_discovered_sources(
-        list(SOURCES), discover_sources(args.rescan or args.deep_scan or bool(args.scan_root),
-                                       deep=args.deep_scan, extra_roots=args.scan_root),
+        list(SOURCES), discovered_rows,
         # Qwen Desktop header 是 metadata catalog，不可當成對話本文。
         reserved_roots=(HOME / ".craft-agent" / "workspaces",))
 
-    scan_report = dict(LAST_SCAN_REPORT)
-    scan_report["reasons"] = list(scan_report.get("reasons", []))
+    if retry:
+        scan_report = dict(batch.previous['scan'])
+        discovered = batch.previous.get('stats', {}).get('discovered_sources', [])
+        sources = [src for src in sources if source_id(src) in retry]
+    else:
+        scan_report = dict(LAST_SCAN_REPORT)
+        scan_report['discoveryReasons'] = list(scan_report.get('reasons', []))
+        scan_report['discoveryComplete'] = scan_report.get('complete') is True
+    reports = {}
     index_deadline = time.time() + (90 if args.deep_scan else 45)
     for src in sources:
         root = src["root"]
+        source_key = source_id(src)
+        report = reports.setdefault(source_key, {'label': src['label'], 'complete': True, 'reasons': []})
         discovered_read_only = bool(src.get("discovered")
                                     and src["tool"] not in AUTHORITATIVE_DESKTOP_TOOLS)
-        if not root.exists():
+        try:
+            root.stat()
+        except FileNotFoundError:
+            report['missing'] = True
+            continue
+        except OSError:
+            report_reason(report, 'index-directory-read-error')
             continue
         for path, database_id, parsed in iter_source_documents(
-                src, scan_report, index_deadline, deep=args.deep_scan):
+                src, report, index_deadline, deep=args.deep_scan, batch=batch):
             # 跳過工具內部的快取與日誌目錄。
             #
             # rglob 本來是完全不挑目錄的，工具自己的暫存檔只要副檔名對就會被
@@ -1441,22 +1502,25 @@ def _build_index():
             if _in_noise_dir(path, root):
                 continue
             # 跳過常見的非對話檔
-            if path.name in ("updates.jsonl",) and path.stat().st_size > 50 * 1024 * 1024:
-                continue
             try:
-                size = path.stat().st_size
-                mtime = path.stat().st_mtime
+                stat_result = path.stat()
+                size, mtime = stat_result.st_size, stat_result.st_mtime
             except OSError:
+                report_reason(report, 'index-file-read-error')
+                report.setdefault('failedFiles', set()).add(str(path))
                 continue
-            if not size or (size < 200 and not any(looks_like_message(r) for r in parsed["records"])):
+            if path.name == "updates.jsonl" and size > 50 * 1024 * 1024:
+                continue
+            if not size or (size < 200 and 'cachedFacts' not in parsed and not any(looks_like_message(r) for r in parsed["records"])):
                 continue
             sid = session_id_for(path, root)
             if database_id is not None:
                 sid = "db-" + hashlib.sha256(
                     (str(path.relative_to(root)) + "\0" + database_id).encode("utf-8")).hexdigest()[:24]
             full = path.suffix.lower() in DB_EXT or size <= FULL_PARSE_LIMIT
-            msgs, first_user, last_ts, count, is_subagent, cwd = parse_jsonl_messages(
+            msgs, first_user, last_ts, count, is_subagent, cwd = parsed.get('cachedFacts') or parse_jsonl_messages(
                 path, full, detect_spawn=(src["tool"] == "codex"), parsed=parsed)
+            parse_facts = {'firstUser': first_user, 'lastTs': last_ts, 'count': count, 'spawn': is_subagent, 'cwd': cwd}
             if src.get("discovered") and count <= 0:
                 continue
             # kimi-code：agents/main 以外的 wire.jsonl 都是子代理
@@ -1585,6 +1649,8 @@ def _build_index():
                 effective_trash_reason = policy_reason
             entry = {
                 "id": conv_id,
+                "sourceId": source_key,
+                "fileFingerprint": parsed.get('fingerprint'),
                 "tool": src["tool"],
                 "toolLabel": src["label"],
                 "sessionId": sid,
@@ -1617,10 +1683,7 @@ def _build_index():
                              metadataSource="content-discovery", resume="")
             conversations.append(entry)
             if msgs:
-                (CONV_DIR / f"{conv_id}.json").write_text(
-                    json.dumps({"id": conv_id, "tool": src["tool"], "title": entry["title"],
-                                "messages": msgs, "truncated": count > MAX_MSGS},
-                               ensure_ascii=False), encoding="utf-8")
+                batch.detail(entry, msgs, parse_facts, count > MAX_MSGS, database_id, parsed.get('fileDocuments', 1))
 
     # Codex 側欄可能已有 catalog 卡，但本機 rollout 尚未同步/已不在 sessions。
     # 仍輸出 metadata-only row 才能與側欄筆數對齊；這不是「空對話誤判」。
@@ -1697,6 +1760,9 @@ def _build_index():
             used_ids.add(entry["id"])
             conversations.append(entry)
 
+    for sid in retry - reports.keys():
+        reports[sid] = {'label': batch.reports[sid]['label'], 'reasons': ['index-source-missing']}
+    batch.finish_sources(reports, conversations, scan_report)
     conversations.sort(key=lambda c: c["mtime"], reverse=True)
 
     dup_count = _mark_duplicates(conversations)
@@ -1731,7 +1797,7 @@ def _build_index():
         },
     }
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    _atomic_write_json(DATA_DIR / "index.json", index)
+    batch.publish(index)
     print(f"indexed {len(conversations)} conversations ({subagent_count} subagent, {dup_count} duplicates), "
           f"exported {len(list(CONV_DIR.glob('*.json')))} message files, "
           f"{time.time()-t0:.1f}s")

@@ -92,6 +92,8 @@ def desktop():
                 raise RuntimeError('Desktop startup failed or returned no receipt')
             receipt = json.loads(path.read_bytes())
             required = ('hiddenStartup', 'desktopIpc', 'folderPicker', 'adventure', 'camp', 'saveReload', 'backendIdentity')
+            if CANDIDATE:
+                required += ('office',)
             if any(receipt.get(key) is not True for key in required):
                 raise RuntimeError('Desktop checks failed: ' + ', '.join(key for key in required if receipt.get(key) is not True))
             return {'schema': 1, 'platform': sys.platform, 'arch': platform.machine(), 'native': True,

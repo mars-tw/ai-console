@@ -11,6 +11,9 @@ import re
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import stat
 import zipfile
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'server'))
+from asset_graph import audit_assets
 
 TEXT_EXTENSIONS = {'.json', '.py', '.js', '.cjs', '.mjs', '.ts', '.tsx', '.md', '.html',
                    '.css', '.map', '.toml', '.yaml', '.yml', '.txt', '.bat', '.ps1', '.webmanifest', '.svg', '._pth'}
@@ -68,6 +71,8 @@ def audit(path: Path, kind: str, version: str, private_home: str | None = None,
     variants = {home, home.replace('\\', '/'), home.replace('\\', '\\\\')}
     needles = [value.casefold().encode('utf-8') for value in variants if len(value) > 5]
     files = {}
+    asset_data = {}
+    asset_receipt = None
     file_hashes = {}
     payload_manifests = {}
     runtime_hashes = {}
@@ -83,6 +88,8 @@ def audit(path: Path, kind: str, version: str, private_home: str | None = None,
         folded_paths.add(folded)
         files[name] = len(data)
         file_hashes[name] = hashlib.sha256(data).hexdigest()
+        if name.endswith(('dist/index.html', 'dist/asset-manifest.json', 'dist/static-files.json')) and len(data) <= 524288:
+            asset_data[name] = data
         if name.endswith('quick-payload.json'):
             try:
                 payload_manifests[name] = json.loads(data)
@@ -142,6 +149,15 @@ def audit(path: Path, kind: str, version: str, private_home: str | None = None,
             required += ['electron/opencode.cjs', 'electron/devspace-mcp-bridge.cjs']
         if tuple(map(int, version.split('.'))) >= (1, 8, 0):
             required += ['electron/startup.cjs', 'licenses-ai-office-MIT.txt']
+        if tuple(map(int, version.split('.'))) >= (2, 0, 0):
+            required += ['server/asset_graph.py', 'server/connectors/__init__.py', 'server/connectors/base.py',
+                         'server/connectors/registry.py', 'tools/index_snapshot.py', 'electron/preview.cjs',
+                         'server/work_state.py', 'server/work_terminal_evidence.py', 'docs/bridge-compatibility.md']
+            if kind != 'source':
+                try:
+                    asset_receipt = audit_assets(prefix, files, file_hashes, asset_data)
+                except ValueError as error:
+                    issues.append({'file': 'dist/', 'rule': 'asset-audit', 'reason': str(error)[:80]})
         if kind != 'source':
             required += ['dist/index.html', 'dist/m/manifest.webmanifest',
                          'node_modules/node-pty/prebuilds/win32-x64/conpty.node']
@@ -212,7 +228,7 @@ def audit(path: Path, kind: str, version: str, private_home: str | None = None,
         digest = hasher.hexdigest()
     return {'ok': not issues, 'kind': kind, 'version': version, 'files': len(files),
             'bytes': total, 'suspicious': len(issues), 'issues': issues,
-            'sha256': digest}
+            'sha256': digest, 'frontend': asset_receipt}
 
 
 def main():

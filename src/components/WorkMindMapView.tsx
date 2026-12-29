@@ -4,7 +4,7 @@ import WorkMindMap from '@/components/WorkMindMap'
 import { createWorkStateObserver, isWorkStateFresh, type ObservationState, type WorkState } from '@/lib/workState'
 
 /** One initial visible read. Short observation requires explicit selection. */
-export default function WorkMindMapView() {
+export default function WorkMindMapView({ onInspect, onOffice }: { onInspect?: (id: string) => void; onOffice?: () => void } = {}) {
   const lang = useLang()
   const text = (zh: string, en: string) => lang === 'en' ? en : zh
   const [snapshot, setSnapshot] = useState<WorkState | null>(null)
@@ -50,6 +50,7 @@ export default function WorkMindMapView() {
   return (
     <div ref={host} className="min-h-0 min-w-0 flex-1 overflow-y-auto" data-work-state-view>
       <div className="wm-observation" role="status">
+        {onOffice && <button type="button" onClick={onOffice}>← {text('辦公室工作臺','Office workspace')}</button>}
         <button type="button" onClick={() => observing ? reader.current?.stop() : reader.current?.start()} aria-pressed={observing}>{observing ? text('停止即時觀察', 'Stop observation') : text('即時觀察 2 分鐘', 'Observe for 2 minutes')}</button>
         <span data-observation-state={observation}>{labels[observation]}</span>
         <span>{snapshot ? text(`涵蓋最近 ${registry?.selectedCount ?? '—'}／${registry?.rowCount ?? '—'} 件登錄工作與 Claude 工作階段；不是全機所有工作。`, `Covers the latest ${registry?.selectedCount ?? '—'}/${registry?.rowCount ?? '—'} registered tasks and Claude sessions; not every task on this computer.`) : text('正在確認唯讀工作來源；未取得前不顯示為零件。', 'Checking read-only work sources; unavailable counts are not zero.')}</span>
@@ -57,7 +58,7 @@ export default function WorkMindMapView() {
         {records && <span data-registry-summary>{text(`登錄紀錄：${records.filter((row) => row.state === 'failed').length} 失敗、${records.filter((row) => row.state === 'stopped').length} 有停止紀錄、${records.filter((row) => row.taskOutcome === 'unknown').length} 結果未確認；完成證據 0。`, `Registry: ${records.filter((row) => row.state === 'failed').length} failed, ${records.filter((row) => row.state === 'stopped').length} stop records, ${records.filter((row) => row.taskOutcome === 'unknown').length} outcomes unconfirmed; 0 verified completions.`)}</span>}
         {snapshot && <span data-runtime-summary>{['ready', 'partial'].includes(snapshot.sources.runtimeSessions.state) ? text(`工作階段另計：${snapshot.runtimeSessions.length} 份回報、${snapshot.runtimeSessions.filter((row) => row.state === 'running').length} 份近期活動；自述忙碌只在來源更新後 120 秒內有效。`, `Sessions counted separately: ${snapshot.runtimeSessions.length} reports, ${snapshot.runtimeSessions.filter((row) => row.state === 'running').length} recent activities; reported activity expires 120 seconds after its producer update.`) : text('工作階段來源未取得；數量未確認。', 'Runtime session source unavailable; count unconfirmed.')}</span>}
       </div>
-      <WorkMindMap tools={snapshot?.tools ?? null} projects={snapshot?.projects ?? null} dispatches={snapshot?.dispatches ?? []}
+      <WorkMindMap onInspect={onInspect} tools={snapshot?.tools ?? null} projects={snapshot?.projects ?? null} dispatches={snapshot?.dispatches ?? []}
         runtimeSessions={snapshot?.runtimeSessions ?? []} dispatchReadState={readState} dispatchLastSuccess={snapshot?.checkedAt ?? null}
         snapshotFresh={fresh} sourceAvailable={snapshot?.taskDataAvailable ?? false} registryAvailable={registry?.state === 'ready'} onRefresh={() => void reader.current?.refresh()} />
     </div>

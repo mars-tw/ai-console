@@ -45,6 +45,7 @@ function Get-QuickLaunchPlan {
     $source = Assert-LaunchPath $SourceRoot
     $installed = Assert-LaunchPath $InstallRoot
     $manifest = Read-LaunchJson (Join-Path $source 'scripts\quick-start.json')
+    $startView = if ($manifest.channel -eq 'candidate') { '--connectivity' } else { '--devspace' }
     if ($null -eq $manifest -or $manifest.version -notmatch '^\d+\.\d+\.\d+$' -or
         $manifest.repository -ne 'mars-tw/ai-console' -or
         $manifest.asset -ne ('ai-console-win32-x64-v' + $manifest.version + '.zip')) {
@@ -56,7 +57,7 @@ function Get-QuickLaunchPlan {
         }
         return [pscustomobject]@{ mode = 'portable'; version = $manifest.version;
             executable = (Join-Path $source 'AI控制台.exe'); workingDirectory = $source;
-            arguments = @('--devspace') }
+            arguments = @($startView) }
     }
 
     # A source checkout may already have been built by its developer.
@@ -68,9 +69,10 @@ function Get-QuickLaunchPlan {
         (Test-Path -LiteralPath (Join-Path $source 'dist\index.html') -PathType Leaf)) {
         $null = Assert-LaunchPath $electron
         return [pscustomobject]@{ mode = 'source'; version = $package.version;
-            executable = $electron; workingDirectory = $source; arguments = @($source, '--devspace') }
+            executable = $electron; workingDirectory = $source; arguments = @($source, $startView) }
     }
 
+    if ($manifest.channel -eq 'candidate') { throw '找不到候選版程式，請保留完整資料夾，或在原始碼目錄重新建置。' }
     $pointer = Read-LaunchJson (Join-Path $installed 'current.json')
     if ($null -ne $pointer) {
         if ($pointer.version -notmatch '^\d+\.\d+\.\d+$' -or
@@ -84,7 +86,7 @@ function Get-QuickLaunchPlan {
         }
         return [pscustomobject]@{ mode = 'installed'; version = $pointer.version;
             executable = (Join-Path $directory 'AI控制台.exe'); workingDirectory = $directory;
-            arguments = @('--devspace') }
+            arguments = @($startView) }
     }
     throw '尚未找到可啟動的控制台，請先雙擊「快速安裝.cmd」。'
 }
@@ -95,8 +97,8 @@ function Invoke-QuickLaunch {
     if ($PlanOnly) { return $plan }
     # Start-Process joins ArgumentList into a Windows command line. Quote the
     # developer checkout path explicitly; filesystem names cannot contain a quote.
-    $arguments = '--devspace'
-    if ($plan.mode -eq 'source') { $arguments = '"' + $plan.workingDirectory.TrimEnd('\') + '" --devspace' }
+    $arguments = $plan.arguments[-1]
+    if ($plan.mode -eq 'source') { $arguments = '"' + $plan.workingDirectory.TrimEnd('\') + '" ' + $arguments }
     $null = Start-Process -FilePath $plan.executable -ArgumentList $arguments -WorkingDirectory $plan.workingDirectory -PassThru
     return $plan
 }
@@ -107,7 +109,7 @@ if (-not $LibraryOnly) {
         if (-not $InstallRoot) { $InstallRoot = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\AIConsole' }
         $plan = Invoke-QuickLaunch -SourceRoot $SourceRoot -InstallRoot $InstallRoot -PlanOnly:$PlanOnly
         if ($PlanOnly) { $plan | ConvertTo-Json -Depth 4 -Compress }
-        else { Write-Host '已啟動 DevSpace 控制台。' }
+        else { Write-Host '已啟動 AI 控制台。' }
     } catch {
         Write-Host ('無法啟動：' + $_.Exception.Message) -ForegroundColor Red
         exit 1

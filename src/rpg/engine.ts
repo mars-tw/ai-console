@@ -9,6 +9,7 @@ import {
   RARITY_SPEC, SKILL_BY_ID, SKILLS, WEAPON_NAMES, ZONE_BY_ID,
 } from './data'
 import { GUARDIAN_TRAITS, chooseAtCamp, encounter, newTrail, trailBounty, trailReward, type CampChoice, type TrailRun, type TrailTier } from './expedition'
+import { CALLINGS, guildOf, masteryRank, type ArtState } from './guild'
 import { itemLabel, t } from '@/i18n'
 import {
   checkSecretAllies, ensureRoster, growRecruit, syncSecretAllies,
@@ -310,6 +311,7 @@ export function trimBag(h: Hero): { count: number; gold: number } {
 
 // ── 戰鬥 ───────────────────────────────────────────
 export interface Battle {
+  artState?: ArtState
   expedition?: TrailRun
   /** Build at departure. Changing sets mid-run affects the next departure. */
   build?: { attrs: Stats['attrs']; haste: number; skills: Loadout['skills'] }
@@ -356,7 +358,7 @@ export interface Battle {
    */
   queue: string[]
   /** 本回合玩家指定的行動：技能 id（null 代表普攻）*/
-  order?: { skill: string | null; target?: string }
+  order?: { skill: string | null; target?: string; signature?: boolean }
   /** 回合階段：input = 等下令，resolve = 逐個結算中 */
   phase: 'input' | 'resolve'
   loot: Item[]
@@ -391,7 +393,7 @@ function heroCombatant(h: Hero, st: Stats): Combatant {
     uid: 'hero', side: 'hero', art: 'hero', name: h.name,
     hp: st.hpMax, hpMax: st.hpMax, mp: st.mpMax, mpMax: st.mpMax,
     atk: st.atk, def: st.def, crit: st.crit, leech: st.leech,
-    cds: {}, skills: skills.length ? skills : ['slash'], color: '#e8eef4',
+    cds: {}, skills: skills.length ? skills : [{ melee: 'slash', ranged: 'shoot', magic: 'bolt', faith: 'mend' }[h.guild?.path ?? 'melee']], color: '#e8eef4',
   }
 }
 
@@ -547,7 +549,9 @@ export function equippedWeaponLine(h: Hero): Line | null {
 
 export function startBattle(h: Hero, kind: 'field' | 'dungeon', placeId: string, allies: Combatant[], expedition?: TrailRun): Battle {
   const stats = computeStats(h)
+  const path = h.guild?.path ?? mainLineOf(h)
   const b: Battle = {
+    artState: { path, charge: 0, rank: masteryRank(h.guild?.mastery[path] ?? 0) },
     kind, placeId, room: 1,
     build: { attrs: stats.attrs, haste: stats.haste, skills: { ...activeLoadout(h).skills } },
     rooms: kind === 'dungeon' ? (DUNGEON_BY_ID[placeId]?.rooms ?? 3) : 0,
@@ -588,9 +592,18 @@ export function leaveCamp(b: Battle, choice: CampChoice): boolean {
 
 export const isGuardian = (unit: Combatant) => !!unit.champion || !!MONSTER_BY_ID[unit.art]?.boss
 
-export function manaCost(id: string, h: Hero | null) {
-  const cost = SKILL_BY_ID[id]?.mpCost ?? Infinity
-  return h && hasSecret(h, 'ascetic') ? Math.round(cost * 0.8) : cost
+export const cooldownTurns = (base: number, haste: number) => Math.max(0, Math.round(base * (1 - haste)))
+
+export function manaCost(id: string, h: Hero | null, skills?: Loadout['skills']) {
+  const skill = SKILL_BY_ID[id]
+  if (!skill) return Infinity
+  const cost = h && hasSecret(h, 'ascetic') ? Math.round(skill.mpCost * 0.8) : skill.mpCost
+  // Timed buffs keep their duration. Each trained rank after the first saves one MP.
+  if (h && skill.kind === 'buff' && cost > 0) {
+    const level = (skills ?? activeLoadout(h).skills)[id] ?? 0
+    return cost - Math.max(0, Math.min(level, skill.maxLv) - 1)
+  }
+  return cost
 }
 
 /**
@@ -621,7 +634,7 @@ function chooseSkill(c: Combatant, h: Hero | null, team: Combatant[], build?: Ba
     const sk = SKILL_BY_ID[id]
     if (!sk) continue
     if ((c.cds[id] ?? 0) > 0) continue
-    if (manaCost(id, h) > c.mp) continue
+    if (manaCost(id, h, build?.skills) > c.mp) continue
     const wounded = team.some(member => member.hp > 0 && member.hp < member.hpMax * 0.6)
     if (sk.kind === 'heal' && !(id === 'revive' || c.side === 'ally' ? wounded : c.hp < c.hpMax * 0.6)) continue
     if (id === 'focus' && c.mp > c.mpMax * 0.35) continue
@@ -661,7 +674,7 @@ function autoDrink(b: Battle, c: Combatant, h: Hero | null): boolean {
   // 魔力見底時技能全部放不出來，只能普攻 —— 那時候一口魔力藥水
   // 的價值比一次攻擊高得多
   if (c.mp < c.mpMax * AUTO_POTION_MP && (h.potions?.mp ?? 0) > 0
-      && c.skills.some((id) => (SKILL_BY_ID[id]?.mpCost ?? 0) > c.mp)) {
+      && c.skills.some((id) => SKILL_BY_ID[id] && manaCost(id, h, b.build?.skills) > c.mp)) {
     return drinkPotion(b, h, 'mp')
   }
   return false
@@ -689,11 +702,16 @@ function act(b: Battle, c: Combatant, h: Hero | null, haste: number, skipCd = fa
     ? targets.find((x) => x.uid === b.focus)
     : undefined
 
+  if (c.side === 'hero' && b.order?.signature && b.artState?.charge === 100) {
+    releaseSignature(b, b.artState, targets, ourSide, focused)
+    return
+  }
+
   // 玩家排隊的技能優先
   let skillId: string | null = null
   if (c.side === 'hero' && b.queued) {
     const sk = SKILL_BY_ID[b.queued]
-    if (sk && (c.cds[b.queued] ?? 0) <= 0 && manaCost(sk.id, h) <= c.mp) skillId = b.queued
+    if (sk && (c.cds[b.queued] ?? 0) <= 0 && manaCost(sk.id, h, b.build?.skills) <= c.mp) skillId = b.queued
     b.queued = undefined
   }
   if (!basic && !skillId) skillId = chooseSkill(c, h, ourSide, b.build)
@@ -710,6 +728,7 @@ function act(b: Battle, c: Combatant, h: Hero | null, haste: number, skipCd = fa
       let { dmg } = damage(c, tgt, fury ? 2.6 : 2)
       const blocked = tgt.uid === b.hero.uid && b.guarding
       if (blocked) {
+        if (b.artState) b.artState.charge = Math.min(100, b.artState.charge + 25)
         dmg = Math.round(dmg * 0.3)
         fx(b, tgt.uid, 'guard')
       }
@@ -782,9 +801,9 @@ function act(b: Battle, c: Combatant, h: Hero | null, haste: number, skipCd = fa
   const lv = lo ? (lo.skills[skillId] ?? 1) : 1
   const scaleBonus = h ? (b.build ?? computeStats(h)).attrs[sk.scale] / 60 : lv * 0.05
   // 彩蛋技能「苦行者」：不喝藥水通關三次地城才拿得到，回報是魔力更耐用
-  const mpCost = manaCost(skillId, h)
+  const mpCost = manaCost(skillId, h, b.build?.skills)
   c.mp = Math.max(0, c.mp - mpCost)
-  c.cds[skillId] = Math.max(0, Math.round(sk.cd * (1 - haste)))
+  c.cds[skillId] = cooldownTurns(sk.cd, haste)
 
   if (sk.kind === 'heal') {
     const amount = Math.round(sk.power * (12 + lv * 6) * (1 + scaleBonus))
@@ -905,7 +924,7 @@ export function castNow(b: Battle, h: Hero, skillId: string): boolean {
   if (b.over) return false
   const c = b.hero
   const sk = SKILL_BY_ID[skillId]
-  if (!sk || b.expedition?.camp || !c.skills.includes(skillId) || c.hp <= 0 || (c.cds[skillId] ?? 0) > 0 || manaCost(skillId, h) > c.mp) return false
+  if (!sk || b.expedition?.camp || !c.skills.includes(skillId) || c.hp <= 0 || (c.cds[skillId] ?? 0) > 0 || manaCost(skillId, h, b.build?.skills) > c.mp) return false
   b.queued = skillId
   act(b, c, h, b.build?.haste ?? computeStats(h).haste, true)
   b.queued = undefined
@@ -935,7 +954,7 @@ function findUnit(b: Battle, uid: string): Combatant | undefined {
 export function commitOrder(b: Battle, skill: string | null, target?: string, hero: Hero | null = null): boolean {
   if (b.over || b.expedition?.camp || b.phase !== 'input') return false
   if (skill !== null && (!b.hero.skills.includes(skill) || !SKILL_BY_ID[skill]
-    || (b.hero.cds[skill] ?? 0) > 0 || manaCost(skill, hero) > b.hero.mp)) return false
+    || (b.hero.cds[skill] ?? 0) > 0 || manaCost(skill, hero, b.build?.skills) > b.hero.mp)) return false
   if (target && !b.foes.some(foe => foe.uid === target && foe.hp > 0)) return false
   b.order = { skill, target: target ?? b.focus }
   if (target) b.focus = target
@@ -943,6 +962,46 @@ export function commitOrder(b: Battle, skill: string | null, target?: string, he
   b.phase = 'resolve'
   b.tick++
   return true
+}
+
+/** Reserve the same turn used by every other command. A queued art survives a reload. */
+export function commitSignature(b: Battle) {
+  if (!b.artState || b.artState.charge !== 100 || b.hero.hp <= 0 || !b.foes.some(f => f.hp > 0)) return false
+  if (!commitOrder(b, null, b.focus)) return false
+  b.order = { skill: null, signature: true, target: b.focus }
+  return true
+}
+
+function releaseSignature(b: Battle, art: ArtState, foes: Combatant[], team: Combatant[], focus?: Combatant) {
+  const hero = b.hero
+  const name = CALLINGS[art.path]
+  art.charge = 0
+  const multiplier = 1 + (art.rank - 1) * .05
+  const power = { melee: 3.1, ranged: 1.9, magic: 3.4, faith: 1.65 }[art.path]
+  const hits = art.path === 'ranged' ? foes : [focus ?? foes[0]]
+  let total = 0
+  fx(b, hero.uid, 'attack')
+  for (const target of hits) {
+    const enemy = art.path === 'magic' ? { ...target, def: target.def * .5 } : target
+    const hit = damage(hero, enemy, power * multiplier)
+    total += Math.min(target.hp, hit.dmg)
+    target.hp = Math.max(0, target.hp - hit.dmg)
+    if (hit.crit) b.critHits++
+    fx(b, target.uid, 'skill', undefined, name.effect)
+    fx(b, target.uid, hit.crit ? 'crit' : 'hurt', hit.dmg)
+    if (!target.hp) fx(b, target.uid, 'die')
+  }
+  if (art.path === 'melee') guard(b)
+  if (art.path === 'magic') hero.mp = Math.min(hero.mpMax, hero.mp + Math.ceil(hero.mpMax / 4))
+  if (art.path === 'faith') {
+    for (const member of team) if (member.hp > 0) {
+      const healing = Math.min(member.hpMax - member.hp, Math.ceil(member.hpMax * .3 * multiplier))
+      member.hp += healing
+      if (healing) fx(b, member.uid, 'heal', healing)
+    }
+  }
+  if (hero.leech > 0) hero.hp = Math.min(hero.hpMax, hero.hp + Math.round(total * hero.leech))
+  say(b, 'hit', t('奧義「{art}」造成 {damage} 傷害', { art: t(name.art[0]), damage: total }))
 }
 
 /**
@@ -960,6 +1019,7 @@ export function stepTurn(b: Battle, h: Hero): boolean {
     if (c.uid === b.hero.uid) {
       b.queued = b.order?.skill ?? undefined
       act(b, c, h, b.build?.haste ?? computeStats(h).haste, false, b.order?.skill === null)
+      if (b.artState && !b.order?.signature) b.artState.charge = Math.min(100, b.artState.charge + 25)
       b.queued = undefined
     } else {
       act(b, c, null, c.side === 'ally' ? 0.1 : 0)
@@ -1116,8 +1176,12 @@ export function stepBattle(b: Battle, h: Hero): void {
   if (h.play?.autoGuard && b.foes.some(f => f.charge && f.chargeTarget === b.hero.uid)) guard(b)
   if (b.phase !== 'resolve') {
     if (b.focus && !b.foes.some(f => f.uid === b.focus && f.hp > 0)) b.focus = undefined
-    if (!commitOrder(b, null)) return
-    b.order = undefined
+    const tactic = h.guild?.tactic
+    const spend = tactic === 'ready' || tactic === 'boss' && b.foes.some(isGuardian)
+    if (!spend || !commitSignature(b)) {
+      if (!commitOrder(b, null)) return
+      b.order = undefined
+    }
   }
   while (b.phase === 'resolve' && !b.over && !b.expedition?.camp) stepTurn(b, h)
 }
@@ -1152,6 +1216,11 @@ export function collect(h: Hero, b: Battle): {
   h.tickets ??= { ally: 0, gear: 0 }
   // 「蒐藏家」：把人形夥伴收齊之後金幣多拿一成五
   h.gold += Math.round(b.gold * (hasSecret(h, 'collector') ? 1.15 : 1))
+  if (b.artState && b.kills > 0) {
+    const { path } = b.artState
+    const guild = guildOf(h)
+    guild.mastery[path] = Math.min(Number.MAX_SAFE_INTEGER, (guild.mastery[path] ?? 0) + b.kills)
+  }
   h.kills += b.kills
   h.bag.push(...b.loot)
   h.potions.hp += b.potionDrops.hp

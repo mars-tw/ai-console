@@ -42,6 +42,43 @@ class DevSpaceConsoleTest(unittest.TestCase):
     def write_config(self):
         (self.config_dir / "config.json").write_text(json.dumps(self.config), encoding="utf-8")
 
+    def test_summary_only_reads_files_and_local_health(self):
+        with mock.patch.object(self.console, "_health", return_value=True) as health, \
+                mock.patch.object(self.console, "_cli", return_value=["private-cli"]) as cli, \
+                mock.patch.object(self.console, "_execute") as execute, \
+                mock.patch.object(self.console, "_daemon") as daemon, \
+                mock.patch.object(self.console, "_version") as version:
+            self.assertEqual(self.console.summary(), {"ok": True, "installed": True,
+                                                      "configured": True, "roots": 1, "running": True})
+        cli.assert_called_once_with()
+        health.assert_called_once()
+        for call in (execute, daemon, version):
+            call.assert_not_called()
+
+    def test_summary_does_not_echo_failures(self):
+        with mock.patch.object(self.console, "_config", side_effect=OSError("private-config")):
+            result = self.console.summary()
+        self.assertFalse(result["ok"])
+        self.assertNotIn("private-config", str(result))
+
+    def test_check_workspace_is_scoped_and_revalidates_config(self):
+        with mock.patch.object(self.console, "_execute") as execute, \
+                mock.patch.object(self.console, "_records") as records:
+            self.assertEqual(self.console.check_workspace(self.body), {"ok": True})
+            for body in (None, {}, {**self.body, "prompt": "do not run"}, {"cwd": []},
+                         {"cwd": "relative"}, {"cwd": str(self.project / "missing")},
+                         {"cwd": str(self.home)}, {"cwd": str(self.project.parent / "..")}):
+                with self.subTest(body=body):
+                    self.assertFalse(self.console.check_workspace(body)["ok"])
+            self.config["allowedRoots"] = []
+            self.write_config()
+            self.assertEqual(self.console.check_workspace(self.body)["code"], "WORKSPACE_NOT_ALLOWED")
+            (self.config_dir / "auth.json").unlink()
+            self.assertEqual(self.console.check_workspace(self.body)["code"], "NOT_CONFIGURED")
+        execute.assert_not_called()
+        records.assert_not_called()
+        self.assertEqual(list(self.state.iterdir()), [])
+
     def make_history(self):
         with sqlite3.connect(self.state / "devspace.sqlite") as conn:
             conn.execute("""CREATE TABLE local_agent_sessions (
@@ -191,11 +228,26 @@ class DevSpaceConsoleTest(unittest.TestCase):
         except OSError:
             self.skipTest("Host does not permit directory symlinks")
         self.assertEqual(self.console.tasks({"cwd": str(link)})["code"], "WORKSPACE_NOT_ALLOWED")
+        self.assertEqual(self.console.check_workspace({"cwd": str(link)})["code"], "WORKSPACE_NOT_ALLOWED")
 
     def test_git_parent_outside_allowed_roots_is_rejected(self):
         git_result = subprocess.CompletedProcess([], 0, str(self.home), "")
         with mock.patch.object(dc.shutil, "which", return_value="git"), mock.patch.object(dc.subprocess, "run", return_value=git_result):
             self.assertEqual(self.console.tasks(self.body)["code"], "WORKSPACE_NOT_ALLOWED")
+            self.assertEqual(self.console.check_workspace(self.body)["code"], "WORKSPACE_NOT_ALLOWED")
+
+    def test_unverified_git_root_does_not_pass_as_plain_folder(self):
+        (self.project.parent / ".git").mkdir()
+        with mock.patch.object(dc.shutil, "which", return_value=None):
+            self.assertEqual(self.console.check_workspace(self.body)["code"], "WORKSPACE_CHECK_FAILED")
+        for status, output in ((128, ""), (0, ""), (0, "relative"), (0, str(self.project / "other"))):
+            result = subprocess.CompletedProcess([], status, output, "private diagnostics")
+            with self.subTest(status=status, output=output), \
+                    mock.patch.object(dc.shutil, "which", return_value="git"), \
+                    mock.patch.object(dc.subprocess, "run", return_value=result):
+                value = self.console.check_workspace(self.body)
+                self.assertEqual(value["code"], "WORKSPACE_CHECK_FAILED")
+                self.assertNotIn("private diagnostics", str(value))
 
     def test_run_always_passes_allowed_model_and_returns_selection(self):
         catalog = {"targets": [{"name": "codex", "kind": "provider"}]}

@@ -4,6 +4,155 @@
 
 # AI 控制台 · AI Console
 
+**2.0.0 原始碼預覽版**　從七個座位查看工具狀態，在白板安排待辦，或進入《星火遠征》組隊探索八個地區。辦公室與遊戲使用 23 張隨程式提供的 WebP 圖片和圖集。
+
+[辦公室與遊戲操作](docs/releases/v2.0.0.md) · [DevSpace 交接](docs/bridge-compatibility.md) · [正式版 v1.10.1](https://github.com/mars-tw/ai-console/releases/tag/v1.10.1)
+
+[![七個工具席位、待辦白板和會議桌](docs/screenshot-office.png)](docs/screenshot-office.png)
+
+| 遠征誌的八個地標 | 守關者戰鬥與職業奧義 |
+| --- | --- |
+| [![世界地圖](docs/world-map.png)](docs/world-map.png) | [![守關者戰鬥](docs/screenshot-battle.png)](docs/screenshot-battle.png) |
+
+[看完整圖庫，共 20 張](docs/screenshots.md) · [連線中心](docs/screenshot-home.png) · [工作心智圖](docs/screenshot-mindmap.png) · [專案看板](docs/office-projects.png) · [裝備欄](docs/adventure-gear.png) · [手機版](docs/screenshot-mobile.png)
+
+## 執行 2.0.0 預覽版
+
+使用 Node.js 24、npm、Python 3.12 與 Git。在這份原始碼的根目錄執行下列指令。
+
+```bash
+npm ci --ignore-scripts
+node node_modules/electron/install.js
+npm run build
+npm run app
+```
+
+Windows 完成建置後，也可以雙擊「開啟辦公室工作臺.cmd」或「開啟星火遠征.cmd」。在程式內按 **Ctrl + K** 搜尋功能、**Ctrl + 4** 回到辦公室、**Ctrl + 5** 進入冒險。macOS 可用 Command 取代 Ctrl。
+
+預覽版使用獨立設定檔與連接埠 5187。既有工作紀錄可供查看，預覽版停用本機模型、舊派工及技能安裝。遊戲可離線遊玩。要接續舊版進度，先在 v1.10.1「角色」匯出備份，再到預覽版「角色」讀取並確認還原。
+
+> **2.0.0 source preview.** Build from this checkout using the commands above. The illustrated office and RPG use bundled assets. The preview keeps a separate desktop profile. To transfer progress, export your save in v1.10.1 before restoring it in the preview. The Windows downloads below are the stable v1.10.1 release.
+
+## 辦公室工作臺
+
+按 **Ctrl + 4** 進入辦公室，或在本機控制台的網址加上 `?view=office` 或 `?view=workbench`。桌面候選版支援 `--office` 與 `--adventure` 兩個固定入口。已開啟時會切換分頁，保留工作草稿。
+
+| 點選位置 | 用途 |
+| --- | --- |
+| 七個座位或右側名單 | 查看這個工具最近的工作、等待操作的紀錄與額度狀態。資料過期後改顯示「未確認」。 |
+| 左牆的待辦白板 | 手動新增、編輯、優先處理或勾選個人待辦，將一份交接摘要加入草稿。 |
+| 會議桌 | 搜尋、釘選或篩選待交接專案，把專案下一步加入清單或草稿。有可接續的對話時，可打開確認畫面。 |
+| 休息區 | 進入《星火遠征》，按 **Ctrl + 4** 回來繼續工作。 |
+| 工作心智圖 | 依相同的本機狀態查看工具、專案與工作紀錄。 |
+
+**個人清單和工具狀態分開記錄。** 勾選待辦只改自己的清單。畫面中的人物代表工具，無法證明工作成果已經驗收。工具沒有紀錄時，也可以直接使用白板。舊的「像素辦公室」可從同名分頁進入。
+
+![範例待辦與交接摘要](docs/office-todos.png)
+
+按 **Ctrl + Enter** 或「準備對話」將草稿帶入 DevSpace。若已有草稿，先確認是否要取代。控制台不會自動把內容傳給模型。辦公室的「隱藏內容」遮住專案、紀錄、待辦及草稿，切換其他頁面時，其他頁面的顯示仍由該頁控制。
+
+工作草稿與未儲存的清單只保留至關閉或重新整理。勾選「儲存在這台電腦」會將待辦文字與狀態寫入目前設定檔。取消勾選會移除該份本機清單，仍可在這次視窗中繼續使用。專案釘選只儲存識別碼。上圖均使用測試資料。
+
+## ⚔️ 冒險《星火遠征》
+
+按 **Ctrl + 5**、點上方的 **⚔️ 冒險**，或在本機控制台網址後加上 `?view=rpg`。遊戲可以單機遊玩，不需模型、帳號或付費。這份預覽使用獨立設定檔，可從「角色」頁匯出備份。
+
+![星火遠征的地圖、隊伍與路線目標](docs/adventure-map.png)
+
+### 遠征誌與職業
+
+在「遠征誌」選擇八個地標，追蹤下一章。普通難度通關後可領該章的金幣與兩瓶生命藥水，舊版已通關的玩家也能回來領取，每章限一次。
+
+[查看八章世界地圖原圖](docs/world-map.png)
+
+「角色」可自由切換職業。轉職保留屬性和技能，每個職業獨立累積五級精通。出發後的職業、精通與配點在這場戰鬥中固定。每次行動蓄能 25，格擋重擊再加 25。蓄滿 100 後可按 **R** 施放奧義，也可選「蓄滿施放」或「保留給首領」。
+
+| 職業 | 奧義 | 效果 |
+| --- | --- | --- |
+| 誓劍騎士 | 赤焰斷空 | 攻擊單一目標，下次受傷減少 70% |
+| 巡林遊俠 | 風羽齊射 | 攻擊所有敵人 |
+| 星辰法師 | 星落術 | 穿透一半防禦，恢復 25% 魔力 |
+| 曙光祭司 | 晨曦祝禱 | 攻擊一名敵人，恢復全隊存活成員的生命 |
+
+[角色與轉職](docs/hero-class.png) · [四系技能](docs/adventure-skills.png) · [守關者戰鬥](docs/screenshot-battle.png)
+
+### 第一趟遠征
+
+1. 在「角色」選近戰、遠程、魔法或信仰，預覽後套用剩餘點數。也可以到「技能」逐招配點，四條路線共 16 個技能，能混搭。
+2. 到「隊伍」按「自動組隊」，再回地圖選「新手草原」。想挑戰無藥水通關，出發前先把「自動喝藥」切成「手動喝藥」。
+3. 擊敗前哨與隘口的敵人，每場後選一項營地補給。角色會保留剩餘生命、魔力和技能冷卻。看到守關者蓄力時按 `G` 格擋，或開啟自動格擋。
+4. 普通路線通關後，同區開放英雄難度。英雄敵人會隨出發等級成長，經驗和金幣增加 40%。
+
+| 模式 | 適合的玩法 | 切去控制台其他分頁時 |
+| --- | --- | --- |
+| 遠征 | 8 區各有普通、英雄兩種難度，每趟 3 場 | 自動打到下一個營地或結算，等待你決定下一步 |
+| 野外 | 8 區持續練功、打裝備 | 開啟自動後持續戰鬥，撤退仍保留已獲獎勵 |
+| 地城 | 5 座多房間地城，挑戰首領並收服寵物 | 自動補足建議人數，受隊伍上限限制，可取消自動再戰 |
+
+手動或暫停時切走不會繼續推進。關閉應用程式後不會在離線期間累積收益。支援 Web Locks 的瀏覽器會限制同一份存檔同時只由一個視窗操作。要交給另一個視窗，請先暫停並切離冒險。
+
+### 營地與星章
+
+![營地的補給選項與隊伍狀態](docs/adventure-camp.png)
+
+第一次紮營可選泉水恢復全隊生命與魔力，或磨利刀鋒提高攻擊。第二次可選圍爐休整並重置冷卻，或刻上護印提高防禦與技能吸血。兩次都能選擇立誓。每次立誓使後續敵人生命和攻擊增加 20%，經驗與金幣增加 50%。
+
+每條路線的每種難度各有 3 顆星，分別獎勵擊敗守關者、全程不用藥水通關、立誓後通關。共 48 顆，目標可分次完成。同區同難度首通送 1 張夥伴券，每顆新星章送 1 張裝備券。重打可刷新最佳回合數。
+
+### 操作與養成
+
+| 按鍵 | 動作 |
+| --- | --- |
+| `0` 或空白鍵 | 普攻 |
+| `1` 到 `9` | 依技能列順序施放技能 |
+| `F` | 切換集火目標。可直接點敵人或下方血條，再點一次取消 |
+| `R` | 消耗滿格能量，使用一回合施放職業奧義 |
+| `G` | 格擋下一擊，減少 70% 傷害並抵擋重擊附加效果 |
+| `H`、`M` | 使用生命、魔力藥水，不消耗回合 |
+| `Tab` | 在可操作的控制項間移動焦點 |
+
+- **角色與技能**　3 組套裝分別保存裝備、屬性與技能。快速培養只分配目前套裝剩餘點數。遠征途中更換套裝、夥伴或寵物，下次出發時生效。
+- **隊伍**　可設定 3 到 5 人的上限，包含主角。7 隻 AI 龍可直接加入，另有 11 名人形夥伴及 4 位隱藏夥伴。讀得到本機工具狀態時，閒置或限流會影響對應 AI 龍的攻擊和生命上限。
+- **裝備與背包**　8 個裝備部位、6 種品質、隨機詞綴。點任一部位可篩選背包，先比較七項能力的變化再換裝。可篩選升級品、快速換裝或賣雜物。鎖定裝備可防止出售、清理與強化。所有套裝正在使用的裝備都不能直接賣掉。
+- **強化**　最高 +15，高階強化有碎裂風險。確認前可查看機率，保護符能避免碎裂。6 件獨特神話裝備會隨角色成長，不能強化或出售。
+- **商店、招募與圖鑑**　使用遊戲內金幣與票券取得補給、裝備及夥伴。十連最後一抽保底稀有，重複夥伴轉成經驗。圖鑑提供 6 個隱藏技能的線索。
+
+### 存檔與驗證
+
+進度存在目前瀏覽器或桌面設定檔的 `localStorage`。更換裝置、瀏覽器、控制台網址或連接埠前，請到「角色 → 匯出備份」。在新環境選「讀取備份」，核對預覽再確認還原。還原會取代目前進度，進行中的戰鬥會先暫停。
+
+備份只包含遊戲資料，排除控制台對話、帳號設定和戰鬥紀錄。存檔讀取異常時遊戲會暫停，可先保留原始資料，再用先前匯出的正常備份復原。
+
+- 辦公室測試可執行 `npm run test:web -- src/lib/officeStudio.test.ts src/lib/officeList.test.ts`，建置後執行 `python scripts/verify-office.py`。瀏覽器測試只使用範例工作，會攔截任何外部要求或寫入請求。
+- 遊戲單元測試可執行 `npm run test:web -- src/rpg`。
+- 先執行 `npm run build`，再用已安裝 Python Playwright 和 Chromium 的環境執行 `python scripts/verify-adventure.py`。可用 `--browser` 指定 Chromium 執行檔。測試使用暫時設定檔與模擬資料，不讀取玩家的存檔。提供 `--legacy-dist` 並指定 v1.10.1 的 `dist` 路徑，可測試舊版匯出、新版讀取與營地續玩。
+
+### 重拍操作畫面
+
+完成前端建置並準備好 Python Playwright 與 Chromium 後，可依序執行下列指令。三支腳本都使用獨立測試設定檔。前兩支會驗證辦公室與遊戲，最後一支補齊其他畫面。先在暫存資料夾檢查結果，再更新 `docs` 內的對應圖片。
+
+```bash
+python scripts/verify-office.py --screenshots .audit-tmp/gallery
+python scripts/verify-adventure.py --screenshots .audit-tmp/gallery
+python scripts/capture-gallery.py --screenshots .audit-tmp/gallery
+```
+
+### Ember Trails
+
+Open **Office** to manage a local checklist, inspect the status of seven tools and prepare a handoff for review. Check **Remember on this device** to keep the list after closing the window. Pins store project IDs only.
+
+Open **Adventure** or append `?view=rpg` to your local console URL. Choose one of four classes, train your hero, form a party and select an expedition, field or dungeon. Click a foe to focus, press G to guard or R to use a fully charged signature move. Expeditions stop at each camp and never auto-repeat. Clear Normal to unlock Heroic. Try earning all 48 stars across eight regions.
+
+Choose **Hero → Export save** to move your local progress. On the destination device, use **Open backup**, review the preview and select **Restore save**. This replaces the current game. Imported battles start paused.
+
+### 2.0 插畫素材
+
+`public/office/illustrated/` 包含 23 張原創 WebP 圖片與圖集，使用影像生成工具製作，打包時保留原始解析度。辦公室、城鎮、世界地圖、地形、角色、招式、怪物、夥伴與裝備皆由本機提供。每份圖集只需一張圖片。遊戲使用 `src/rpg/artwork.ts` 的共用座標，在介面與戰場取出對應圖格。心智圖仍用 SVG 呈現縮放時的節點連線。
+
+## 正式版 v1.10.1
+
+下方安裝包與本機模型說明適用於 **v1.10.1**。如需 2.0 的辦公室白板、轉職、世界地圖和奧義，請依本頁開頭的預覽版步驟建置。
+
 給一般使用者與第一次接觸 AI 的人使用的本地控制台：用白話入口找舊對話、同步四個 AI、直接問地端模型、管理技能，或準備一份可貼入 ChatGPT「對話」並由 DevSpace MCP 執行的專案工作指示。
 附獨立的工作心智圖、一間會動的像素辦公室，和一款可以邊工作邊玩的單機角色扮演遊戲《星火遠征》。
 
@@ -18,21 +167,7 @@
 > OpenCode is an explicit separate entry, not an automatic fallback. The work mind map, pixel office and the
 > single-player RPG Ember Trails remain available. The UI is available in Traditional Chinese and English.
 
-## 2.0 辦公室與星火遠征搶先看
-
-下方是 **[2.0.0 原始碼預覽版](https://github.com/mars-tw/ai-console/tree/preview/2.0-office-rpg)** 的實際畫面，使用示範資料。點座位可看工具狀態，點白板可安排待辦，休息區通往《星火遠征》。[建置與操作說明](https://github.com/mars-tw/ai-console/blob/preview/2.0-office-rpg/docs/releases/v2.0.0.md)
-
-[![七個工具席位、待辦白板和會議桌](docs/screenshot-office.png)](docs/screenshot-office.png)
-
-| 遠征誌的八個地標 | 守關者戰鬥與職業奧義 |
-| --- | --- |
-| [![世界地圖](docs/world-map.png)](docs/world-map.png) | [![守關者戰鬥](docs/screenshot-battle.png)](docs/screenshot-battle.png) |
-
-[看完整圖庫，共 20 張](docs/screenshots.md) · [連線中心](docs/screenshot-home.png) · [工作心智圖](docs/screenshot-mindmap.png) · [專案看板](docs/office-projects.png) · [裝備欄](docs/adventure-gear.png) · [手機版](docs/screenshot-mobile.png)
-
-## 下載與開始
-
-**正式下載仍為 v1.10.1**，保留原有的像素辦公室與遠征玩法。上方的插畫工作臺、轉職、世界地圖和奧義都在 2.0 預覽分支。
+## 正式版下載與開始
 
 **[下載快速安裝包 v1.10.1](https://github.com/mars-tw/ai-console/releases/download/v1.10.1/ai-console-quick-start-v1.10.1.zip)**：解壓縮後雙擊 `快速安裝.cmd`，依提示完成準備；以後雙擊桌面「DevSpace 控制台」或 `快速啟動.cmd`。詳見 [快速開始說明](docs/quick-start.md)。
 
@@ -79,7 +214,7 @@ Windows 發行包已包含控制台需要的 Python，不必另裝，也不會�
 
 **在 ChatGPT 對話續作**：從任何已索引對話可準備新的續作草稿，最多帶入最近 6 則、每則 300 字的必要背景。這不是恢復原 CLI session，也不會執行舊 `resume`；唯讀匯入仍維持唯讀，只作為有限背景。
 
-[查看 2.0 預覽版完整圖庫](docs/screenshots.md) · [查看 v1.10.1 當時的畫面](https://github.com/mars-tw/ai-console/blob/v1.10.1/README.md)
+[完整預覽圖庫](docs/screenshots.md) · [舊版畫面與操作記錄](https://github.com/mars-tw/ai-console/blob/v1.10.1/README.md)
 
 ## 功能
 
@@ -150,7 +285,9 @@ python tools/kimi_media.py video --description "…" --output out.mp4 --duration
 
 金鑰只在記憶體裡傳給 SDK，不會印出來也不會寫進 log。
 
-## 快速開始
+## 從 v1.10.1 原始碼建置正式版
+
+請先確認使用的是 [v1.10.1 標籤](https://github.com/mars-tw/ai-console/tree/v1.10.1) 的原始碼。下列步驟使用正式版設定與連接埠。
 
 此節僅供自行建置原始碼：Node.js 20.19+（20.x）或 22.12+、Python 3.10+（純標準庫，無 pip 依賴）。Windows 免安裝 ZIP 不需要先完成這些開發環境步驟。
 
@@ -163,7 +300,7 @@ python server/api.py       # 啟動整合伺服器 → http://127.0.0.1:5177/
 
 開發模式（熱更新）：`npm run dev`（會同時啟動 API + vite）。
 
-原始碼 ZIP 可用於上述建置與執行；若要執行 `npm run pack` 製作 Windows 發行包，請先使用 `git clone https://github.com/mars-tw/ai-console.git` 取得含 Git 紀錄的專案。打包要求工作樹乾淨，並以已提交版本的隔離快照建置；輸出到獨立候選目錄，不覆蓋現有安裝。
+原始碼 ZIP 可用於上述建置與執行；若要執行 `npm run pack` 製作 Windows 發行包，請先使用 `git clone --branch v1.10.1 https://github.com/mars-tw/ai-console.git` 取得含 Git 紀錄的專案。打包要求工作樹乾淨，並以已提交版本的隔離快照建置；輸出到獨立候選目錄，不覆蓋現有安裝。
 
 ```bash
 npm run verify             # 型別 + 靜態檢查 + 前後端測試，一次跑完
@@ -186,87 +323,9 @@ npm run pack               # 從已提交快照建置 → release/candidates/；
 
 其他相容服務須提供 `chat/completions` 文字回覆 API。能列出模型時直接選取；只有明確缺少模型清單端點的服務才允許手填，之後仍須測試真正回覆。此版本不支援工具呼叫、圖片或語音輸入。
 
-## 像素辦公室（🎮 分頁）
+### 舊版像素辦公室的素材產生管線
 
-七個 AI 工具各自是一隻龍，住在一間程式繪製的俯視像素辦公室裡。畫面不是裝飾，
-每個動作都直接對應真實狀態：
-
-| 真實狀態 | 畫面行為 |
-|---|---|
-| `active` | 坐回自己桌前**瘋狂打電腦**（角色抖動、螢幕跑碼）；兩成機率走去找同事**辯論**（互冒 💢 與對白） |
-| `idle` | 在辦公室**偷懶**：上廁所（人消失在門後）、看書、走來走去、泡咖啡、種花 |
-| `rate_limited` | 走去沙發**躺下睡覺**，頭上對話框寫明**休息到幾點**（從派工 log 解析工具自己回報的恢復時間） |
-| 升級前仍在執行的舊派工 | 走到白板前**顯示既有任務狀態**，白板亮起並跑進度條 |
-| `unknown` | 灰階淡出 |
-| 三人以上在工作 | 定期自動**開會**：全員走進玻璃會議室就座 |
-
-點任何一隻龍即可開對話框，用地端模型跟它聊天。
-
-## ⚔️ 冒險《星火遠征》
-
-打開控制台上方的 **⚔️ 冒險**，或在本機控制台網址後加上 `?view=rpg`。遊戲可以單機遊玩，不需模型、帳號或付費。v1.10.1 的 Windows 下載包已包含這次更新。
-
-![星火遠征的地圖、隊伍與路線目標](docs/adventure-map.png)
-
-### 第一趟遠征
-
-1. 在「角色」選近戰、遠程、魔法或信仰，預覽後套用剩餘點數。也可以到「技能」逐招配點，四條路線共 16 個技能，能混搭。
-2. 到「隊伍」按「自動組隊」，再回地圖選「新手草原」。想挑戰無藥水通關，出發前先把「自動喝藥」切成「手動喝藥」。
-3. 擊敗前哨與隘口的敵人，每場後選一項營地補給。角色會保留剩餘生命、魔力和技能冷卻。看到守關者蓄力時按 `G` 格擋，或開啟自動格擋。
-4. 普通路線通關後，同區開放英雄難度。英雄敵人會隨出發等級成長，經驗和金幣增加 40%。
-
-| 模式 | 適合的玩法 | 切去控制台其他分頁時 |
-| --- | --- | --- |
-| 遠征 | 8 區各有普通、英雄兩種難度，每趟 3 場 | 自動打到下一個營地或結算，等待你決定下一步 |
-| 野外 | 8 區持續練功、打裝備 | 開啟自動後持續戰鬥，撤退仍保留已獲獎勵 |
-| 地城 | 5 座多房間地城，挑戰首領並收服寵物 | 自動補足建議人數，受隊伍上限限制，可取消自動再戰 |
-
-手動或暫停時切走不會繼續推進。關閉應用程式後不會在離線期間累積收益。支援 Web Locks 的瀏覽器會限制同一份存檔同時只由一個視窗操作。要交給另一個視窗，請先暫停並切離冒險。
-
-### 營地與星章
-
-![營地的補給選項與隊伍狀態](docs/adventure-camp.png)
-
-第一次紮營可選泉水恢復全隊生命與魔力，或磨利刀鋒提高攻擊。第二次可選圍爐休整並重置冷卻，或刻上護印提高防禦與技能吸血。兩次都能選擇立誓。每次立誓使後續敵人生命和攻擊增加 20%，經驗與金幣增加 50%。
-
-每條路線的每種難度各有 3 顆星，分別獎勵擊敗守關者、全程不用藥水通關、立誓後通關。共 48 顆，目標可分次完成。同區同難度首通送 1 張夥伴券，每顆新星章送 1 張裝備券。重打可刷新最佳回合數。
-
-### 操作與養成
-
-| 按鍵 | 動作 |
-| --- | --- |
-| `0` 或空白鍵 | 普攻 |
-| `1` 到 `9` | 依技能列順序施放技能 |
-| `F` | 切換集火目標，也能直接點選敵人的血條 |
-| `G` | 格擋下一擊，減少 70% 傷害並抵擋重擊附加效果 |
-| `H`、`M` | 使用生命、魔力藥水，不消耗回合 |
-| `Tab` | 在可操作的控制項間移動焦點 |
-
-- **角色與技能**　3 組套裝分別保存裝備、屬性與技能。快速培養只分配目前套裝剩餘點數。遠征途中更換套裝、夥伴或寵物，下次出發時生效。
-- **隊伍**　可設定 3 到 5 人的上限，包含主角。7 隻 AI 龍可直接加入，另有 11 名人形夥伴及 4 位隱藏夥伴。讀得到本機工具狀態時，閒置或限流會影響對應 AI 龍的攻擊和生命上限。
-- **裝備與背包**　8 個裝備部位、6 種品質、隨機詞綴。可比較分數、篩選升級品、快速換裝或賣雜物。鎖定裝備可防止出售、清理與強化。所有套裝正在使用的裝備都不能直接賣掉。
-- **強化**　最高 +15，高階強化有碎裂風險。確認前可查看機率，保護符能避免碎裂。6 件獨特神話裝備會隨角色成長，不能強化或出售。
-- **商店、招募與圖鑑**　使用遊戲內金幣與票券取得補給、裝備及夥伴。十連最後一抽保底稀有，重複夥伴轉成經驗。圖鑑提供 6 個隱藏技能的線索。
-
-### 存檔與驗證
-
-進度存在目前瀏覽器或桌面設定檔的 `localStorage`。更換裝置、瀏覽器、控制台網址或連接埠前，請到「角色 → 匯出備份」。在新環境選「讀取備份」，核對預覽再確認還原。還原會取代目前進度，進行中的戰鬥會先暫停。
-
-備份只包含遊戲資料，排除控制台對話、帳號設定和戰鬥紀錄。存檔讀取異常時遊戲會暫停，可先保留原始資料，再用先前匯出的正常備份復原。
-
-- 遊戲單元測試可執行 `npm run test:web -- src/rpg`。
-- 先執行 `npm run build`，再用已安裝 Python Playwright 和 Chromium 的環境執行 `python scripts/verify-adventure.py`。可用 `--browser` 指定 Chromium 執行檔。測試使用暫時設定檔與模擬資料，不讀取玩家的存檔。
-
-### Ember Trails
-
-Open **Adventure** or append `?view=rpg` to your local console URL. Train your hero, form a party, and choose an expedition, field or dungeon. Expeditions stop at each camp and never auto-repeat. Clear Normal to unlock Heroic. Try earning all 48 stars across eight regions.
-
-Choose **Hero → Export save** to move your local progress. On the destination device, use **Open backup**, review the preview and select **Restore save**. This replaces the current game. Imported battles start paused.
-
-### 素材產生管線
-
-角色與環境都是 AI 生成的像素圖，但**不是**直接把生成圖丟進場景 ——
-生成模型畫不出對齊的 sprite sheet，也畫不出比例正確的俯視平面圖，所以拆開處理：
+下列指令只供維護舊版像素場景。正常執行或建置 2.0 插畫版不需要產圖。
 
 ```bash
 python tools/imagegen.py                     # 先看這台機器上有哪些 AI 能畫圖

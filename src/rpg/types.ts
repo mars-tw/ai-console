@@ -98,6 +98,7 @@ export interface Pet {
 }
 
 export interface Hero {
+  guild?: import('./guild').Guild
   trails?: import('./expedition').TrailJournal
   play?: { auto: boolean; speed: 1 | 2; autoGuard: boolean; paused?: boolean }
   name: string

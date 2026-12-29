@@ -1,6 +1,7 @@
 // 存檔：純 localStorage，跟這個專案「資料不出本機」的原則一致
 import { checkSecretAllies, ensureRoster, syncSecretAllies } from './allies'
 import { count as validCount, validBattle, validateHero } from './saveValidation'
+import { normalizeGuild, validPath } from './guild'
 import { newHero } from './engine'
 import type { Battle } from './engine'
 import { rememberUniques, syncUniques } from './secrets'
@@ -54,6 +55,10 @@ export function normalizeHero(h: Hero): Hero {
   // 舊存檔補齊欄位，避免改版後炸掉
   if (!Array.isArray(h.loadouts) || !h.loadouts.length || !validCount(h.level) || !h.level) {
     throw new TypeError('Invalid hero record')
+  }
+  if (h.guild != null) {
+    if (typeof h.guild !== 'object' || Array.isArray(h.guild)) throw new TypeError('Invalid guild record')
+    h.guild = normalizeGuild(h.guild)
   }
   h.play = { auto: h.play?.auto !== false, speed: h.play?.speed === 2 ? 2 : 1,
     autoGuard: h.play?.autoGuard === true, paused: h.play?.paused === true }
@@ -344,6 +349,10 @@ export function normalizeBattle(b: Battle): Battle | null {
     unit.cds ??= {}
     unit.skills = (unit.skills ?? []).filter(id => Object.hasOwn(SKILL_BY_ID, id))
   }
+  if (b.artState != null && (!validPath(b.artState.path) || !validCount(b.artState.charge) || b.artState.charge > 100
+    || !validCount(b.artState.rank) || b.artState.rank < 1 || b.artState.rank > 5)) return null
+  if (b.order?.signature && (b.order.signature !== true || !b.artState || b.order.skill !== null
+    || (b.queue.includes(b.hero.uid) && b.artState.charge !== 100))) return null
   b.fx = []
   return validBattle(b) ? b : null
 }

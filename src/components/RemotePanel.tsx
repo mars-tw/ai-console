@@ -3,8 +3,7 @@
 // 為什麼放在桌面主控台而不是設定頁：使用者要的是「人在外面也能看派工、停工」，
 // 配對這件事本身就是派工流程的一部分。完整網址（含 token）只有這裡拿得到——
 // 後端只回給同源的桌面頁面，token 藏在 # 後面，不會出現在任何伺服器日誌。
-import { useEffect, useState } from 'react'
-import QRCode from 'qrcode'
+import { useEffect, useRef, useState } from 'react'
 import { t } from '@/i18n'
 import { maskUrl } from '@/lib/maskToken'
 
@@ -21,6 +20,47 @@ export interface RemoteStatus {
 }
 
 const PANEL_KEY = 'ac_remote_panel'
+type RemoteAction = 'enable' | 'disable' | 'rotate'
+
+// Accept only a complete desktop response. Never display a raw server error or an
+// unvalidated URL in the pairing panel, even after an unsuccessful change.
+// eslint-disable-next-line react-refresh/only-export-components
+export function parseRemoteStatus(value: unknown): RemoteStatus | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const { ok, enabled, bind, port, url, tokenTail, tailscale } = value as Partial<RemoteStatus>
+  if (ok !== true || typeof enabled !== 'boolean' || typeof tailscale !== 'boolean'
+    || typeof bind !== 'string' || !/^[a-zA-Z0-9.-]*$/.test(bind)
+    || typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535
+    || typeof url !== 'string' || typeof tokenTail !== 'string') return null
+  if (enabled) {
+    const prefix = `http://${bind}:${port}/m/#t=`
+    const token = url.slice(prefix.length)
+    if (!bind || !tailscale || !url.startsWith(prefix) || !/^[\w-]{8,}$/.test(token)
+      || tokenTail !== token.slice(-4)) return null
+  } else if (url) return null
+  return { ok, enabled, bind, port, url, tokenTail: enabled ? tokenTail : '', tailscale }
+}
+
+// A timeout or broken acknowledgement never justifies repeating a mutation.
+// A single GET can recover the current status without reusing the old QR.
+// eslint-disable-next-line react-refresh/only-export-components
+export async function requestRemote(signal: AbortSignal, action?: RemoteAction) {
+  async function request(change?: RemoteAction) {
+    try {
+      const response = await fetch(change ? `/api/remote/${change}` : '/api/remote', {
+        cache: 'no-store', mode: 'same-origin', redirect: 'error',
+        signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+        ...(change ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' } : {}),
+      })
+      return response.ok ? parseRemoteStatus(await response.json()) : null
+    } catch { return null }
+  }
+  const result = await request(action)
+  if (action && !signal.aborted && (!result || result.enabled !== (action !== 'disable'))) {
+    return { status: await request(), uncertain: true }
+  }
+  return { status: result, uncertain: false }
+}
 
 function readOpen(): boolean {
   try {
@@ -41,63 +81,58 @@ function writeOpen(open: boolean): void {
 interface Props {
   /** 測試用：直接給狀態，跳過第一次 fetch */
   initialStatus?: RemoteStatus
+  startOpen?: boolean
 }
 
-export default function RemotePanel({ initialStatus }: Props) {
-  const [open, setOpen] = useState<boolean>(readOpen)
-  const [status, setStatus] = useState<RemoteStatus | null>(initialStatus ?? null)
-  const [busy, setBusy] = useState(false)
+export default function RemotePanel({ initialStatus, startOpen }: Props) {
+  const [open, setOpen] = useState<boolean>(() => startOpen ?? readOpen())
+  const [status, setStatus] = useState<RemoteStatus | null>(() => parseRemoteStatus(initialStatus))
+  const [busy, setBusy] = useState(!initialStatus)
   const [note, setNote] = useState('')
+  const pending = useRef<AbortController | null>(null)
   // QR 跟著網址走：存「哪個網址的 QR」，網址一換就自然失效，不用在 effect 裡同步清空
   const [qrFor, setQrFor] = useState<{ url: string; data: string }>({ url: '', data: '' })
   const qr = status?.enabled && qrFor.url === status.url ? qrFor.data : ''
 
-  const load = async () => {
-    try {
-      const r = await fetch('/api/remote').then((x) => x.json()) as RemoteStatus
-      setStatus(r)
-    } catch {
-      setStatus(null)
-      setNote(t('⚠️ 控制 API 無回應'))
-    }
-  }
-
   useEffect(() => {
-    if (initialStatus) return
-    // 掛載時抓一次狀態。setState 只在回呼裡發生（effect 本體不同步 setState）
-    let cancelled = false
-    fetch('/api/remote')
-      .then((x) => x.json() as Promise<RemoteStatus>)
-      .then((r) => { if (!cancelled) setStatus(r) })
-      .catch(() => { if (!cancelled) setNote(t('⚠️ 控制 API 無回應')) })
-    return () => { cancelled = true }
+    if (!initialStatus) {
+      const controller = new AbortController()
+      pending.current = controller
+      void requestRemote(controller.signal).then(result => {
+        if (controller.signal.aborted) return
+        pending.current = null
+        setStatus(result.status)
+        setBusy(false)
+      })
+    }
+    return () => { pending.current?.abort(); pending.current = null }
   }, [initialStatus])
 
   // 網址變了才重畫 QR。用 data URL 而不是 canvas ref：關掉再打開時不用管 ref 還在不在。
   useEffect(() => {
     const url = status?.enabled ? status.url : ''
-    if (!url) return
+    if (!url || !open) return
     let cancelled = false
-    QRCode.toDataURL(url, { width: 208, margin: 1 })
+    import('qrcode').then(({ default: qr }) => qr.toDataURL(url, { width: 208, margin: 1 }))
       .then((d) => { if (!cancelled) setQrFor({ url, data: d }) })
-      .catch(() => { /* 畫不出來就留著「產生 QR…」的框；網址照樣能複製 */ })
+      .catch(() => { if (!cancelled) setQrFor({ url, data: '' }) })
     return () => { cancelled = true }
-  }, [status?.enabled, status?.url])
+  }, [status?.enabled, status?.url, open])
 
-  const act = async (path: 'enable' | 'disable' | 'rotate', confirmText?: string) => {
-    if (busy) return
+  const act = async (path?: RemoteAction, confirmText?: string) => {
+    if (busy || pending.current) return
     if (confirmText && !window.confirm(confirmText)) return
+    const controller = new AbortController()
+    pending.current = controller
     setBusy(true)
+    setStatus(null)
+    setQrFor({ url: '', data: '' })
     setNote('')
-    try {
-      const r = await fetch(`/api/remote/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
-        .then((x) => x.json()) as RemoteStatus
-      if (!r.ok) setNote(`⚠️ ${r.error || t('沒有成功')}`)
-      setStatus(r.ok ? r : (status ? { ...status, error: r.error } : r))
-      if (!r.ok) await load()
-    } catch {
-      setNote(t('⚠️ 控制 API 無回應'))
-    }
+    const result = await requestRemote(controller.signal, path)
+    if (controller.signal.aborted) return
+    pending.current = null
+    setStatus(result.status)
+    if (result.uncertain) setNote(t('操作結果尚未確認，請查看最新狀態。'))
     setBusy(false)
   }
 
@@ -115,6 +150,8 @@ export default function RemotePanel({ initialStatus }: Props) {
     setOpen((p) => { writeOpen(!p); return !p })
   }
 
+  const statusText = !status ? t(busy ? '讀取手機遙控狀態中' : '無法確認遙控狀態')
+    : status.enabled ? t('遙控開著：{bind}:{port}', { bind: status.bind, port: status.port }) : t('遙控關著')
   return (
     <div className="rounded border border-line bg-panel p-3 text-xs">
       <button type="button" aria-expanded={open} onClick={toggle}
@@ -122,26 +159,30 @@ export default function RemotePanel({ initialStatus }: Props) {
         <span className="text-mute3" aria-hidden="true">{open ? '▾' : '▸'}</span>
         <span>{t('📱 手機遙控')}</span>
         <span className={`ml-2 inline-block h-2 w-2 rounded-full ${status?.enabled ? 'bg-emerald-500' : 'bg-mute3'}`}
-          aria-label={status?.enabled ? t('遙控開著') : t('遙控關著')} />
-        <span className="text-[10px] text-mute3">
-          {status?.enabled ? t('遙控開著：{bind}:{port}', { bind: status.bind, port: status.port }) : t('遙控關著')}
+          aria-hidden="true" />
+        <span role="status" className="text-[11px] text-mute3">
+          {statusText}
         </span>
       </button>
 
       {open && (
         <div className="mt-2 flex flex-col gap-2">
           <p className="text-[11px] text-mute2">
-            {t('只綁在 Tailscale 網卡上，不開放區網與公網；手機在同一個 Tailscale 網路裡掃 QR 就自動配對。遙控只管派工：看得到派工與日誌，看不到對話、檔案與設定。')}
+            {t('請使用同一個 Tailscale 網路配對。QR 碼包含手機權杖，請勿分享畫面。')}
           </p>
+          <button type="button" disabled={busy} onClick={() => void act()}
+            className="self-start rounded border border-line2 px-3 py-2 text-mute2 hover:text-ink2 disabled:opacity-50">
+            {t('重新檢查')}
+          </button>
 
-          {status?.enabled ? (
+          {status && (status.enabled ? (
             <div className="flex flex-wrap items-start gap-3">
               {qr ? (
                 <img src={qr} alt={t('配對 QR')} width={208} height={208}
                   className="rounded border border-line bg-white p-1" />
               ) : (
                 <div className="flex h-[208px] w-[208px] items-center justify-center rounded border border-line text-mute3">
-                  {t('產生 QR…')}
+                  {t(qrFor.url === status.url ? '無法產生 QR 碼，請複製配對網址。' : '產生 QR…')}
                 </div>
               )}
               <div className="flex min-w-0 flex-1 flex-col gap-2">
@@ -170,20 +211,19 @@ export default function RemotePanel({ initialStatus }: Props) {
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-2">
-              <button type="button" disabled={busy} onClick={() => void act('enable')}
+              <button type="button" disabled={busy || !status?.ok || !status.tailscale} onClick={() => void act('enable')}
                 className="rounded bg-sky-600 px-3 py-1.5 text-white hover:bg-sky-500 disabled:opacity-50">
                 {busy ? '…' : t('開啟遙控')}
               </button>
               {status && !status.tailscale && (
                 <span className="text-[11px] text-amber-700 dark:text-amber-300">
-                  {t('找不到 Tailscale：先裝好並登入，或在 server/config.json 設 remote_bind')}
+                  {t('先安裝並登入 Tailscale，再重新檢查。')}
                 </span>
               )}
-              {status?.error && <span className="text-[11px] text-red-600 dark:text-red-400">{status.error}</span>}
             </div>
-          )}
+          ))}
 
-          {note && <div className="text-[11px] text-mute2">{note}</div>}
+          {note && <div role="status" className="text-[11px] text-mute2">{note}</div>}
         </div>
       )}
     </div>

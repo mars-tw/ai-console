@@ -174,83 +174,35 @@ export function deathTransform(t: number): {
   }
 }
 
-/** Camp remains a still scene after the final hit. No idle render loop. */
-export function drawCamp(ctx: CanvasRenderingContext2D, ground: number, evening: boolean) {
-  ctx.save()
-  ctx.fillStyle = evening ? 'rgba(13, 23, 60, .55)' : 'rgba(33, 31, 55, .24)'
-  ctx.fillRect(-12, -8, 504, 286)
-  ctx.translate(344, ground - 6)
-  const box = (color: string, x: number, y: number, w: number, h: number) => {
-    ctx.fillStyle = color
-    ctx.fillRect(x, y, w, h)
-  }
-  const shade = '#291f25'
-  box('#16242b73', -50, -4, 126, 13)
-  // Canvas tent with a dark opening, ridge pole, and a pennant.
-  for (let i = 0; i < 17; i++) {
-    const x = i * 2, y = -68 + i * 4
-    box(shade, -x - 4, y, 2 * x + 56, 6)
-    box('#9c5734', x + 1, y, 47, 4)
-    box('#cf7841', x + 2, y, 38, 4)
-    box('#f1b45e', -x, y, 2 * x + 2, 4)
-    if (i >= 5) {
-      box('#793e29', 9 - x, y, (x - 9) * 2, 4)
-      box(shade, 10 - x, y, (x - 10) * 2, 4)
-      box('#594037', 10 - x, y, 4, 4)
-    }
-  }
-  box('#674532', -40, -5, 126, 5)
-  box('#ecb857', -40, -5, 126, 2)
-  box(shade, -2, -94, 4, 29)
-  box('#ffa84a', -2, -96, 4, 4)
-  box('#db5033', 2, -90, 17, 12)
-  box('#ae3829', 19, -87, 6, 9)
-  box('#fff2ad', 8, -88, 3, 8)
-  box('#fff2ad', 5, -85, 9, 3)
-  // Campfire and a pool of warm light beside the party.
-  ctx.translate(-104, 9)
-  const glow = ctx.createRadialGradient(0, -15, 1, 0, -15, evening ? 95 : 73)
-  glow.addColorStop(0, '#ffbb48ee')
-  glow.addColorStop(.42, '#ffa74d77')
-  glow.addColorStop(1, '#ffae5a00')
-  ctx.fillStyle = glow
-  ctx.fillRect(-100, -114, 200, 200)
-  box('#34232d88', -30, -1, 60, 9)
-  for (let i = 0; i < 8; i++) {
-    const x = -22 + i * 6, y = Math.round(4 - Math.cos(i * Math.PI / 3.5) * 3)
-    box('#382f33', x, y - 4, 8, 6)
-    box('#99807a', x + 1, y - 4, 6, 3)
-  }
-  for (let i = 0; i < 3; i++) {
-    box('#5a3028', -21 + i * 5, -3 - i * 3, 32, 5)
-    box('#f49347', -20 + i * 5, -3 - i * 3, 30, 2)
-  }
-  const flame = [
-    '    r     ', '    rr    ', '   roo    ', ' r roor  r', ' roooor  r',
-    ' rooyyo ro', 'rooywyrooo', 'royywwoyor', ' oywwyyyo ', '  oyyyoo  ',
-  ]
-  const colors: Record<string, string> = { r: '#cb412a', o: '#fa742b', y: '#ffc646', w: '#fff6a4' }
-  flame.forEach((row, y) => [...row].forEach((key, x) => {
-    if (key !== ' ') box(colors[key], x * 3 - 15, y * 4 - 46, 3, 4)
-  }))
-  for (const [x, y] of [[-12, -52], [2, -58], [7, -38], [14, -65], [-19, -31]]) box('#ffdb6c', x, y, 2, 3)
-  ctx.restore()
-}
-
 export function drawMarker(ctx: CanvasRenderingContext2D, x: number, y: number, kind: 'focus' | 'guard' | 'danger') {
   ctx.save()
   ctx.translate(Math.round(x), Math.round(y))
-  ctx.fillStyle = '#101921'
-  ctx.fillRect(-7, -15, 14, 13)
-  ctx.fillRect(-4, -2, 8, 2)
-  ctx.fillStyle = kind === 'danger' ? '#ff7b61' : kind === 'focus' ? '#ffdb75' : '#89defe'
-  if (kind === 'danger') {
-    ctx.fillRect(-2, -13, 4, 6)
-    ctx.fillRect(-2, -6, 4, 3)
+  ctx.lineJoin = 'round'
+  ctx.lineWidth = 1.4
+  ctx.strokeStyle = '#091426'
+  ctx.fillStyle = kind === 'danger' ? '#b83624' : kind === 'focus' ? '#ffdb75' : '#3985b9'
+  ctx.beginPath()
+  if (kind === 'focus') {
+    ctx.moveTo(-8,-11)
+    ctx.lineTo(0,-8)
+    ctx.lineTo(8,-11)
+    ctx.lineTo(0,-1)
+  } else if (kind === 'guard') {
+    ctx.moveTo(0,-16)
+    ctx.lineTo(7,-13)
+    ctx.quadraticCurveTo(7,-4,0,-1)
+    ctx.quadraticCurveTo(-7,-4,-7,-13)
   } else {
-    ctx.fillRect(-5, -12, 10, kind === 'guard' ? 6 : 3)
-    ctx.fillRect(-3, -9, 6, 5)
-    ctx.fillRect(-1, -4, 2, 2)
+    ctx.arc(0,-9,8,0,Math.PI*2)
+  }
+  ctx.closePath()
+  ctx.fill()
+  ctx.stroke()
+  if (kind === 'danger') {
+    ctx.fillStyle = '#fff8e6'
+    ctx.textAlign = 'center'
+    ctx.font = 'bold 13px sans-serif'
+    ctx.fillText('!',0,-4.5)
   }
   ctx.restore()
 }

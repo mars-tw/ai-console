@@ -95,7 +95,9 @@ class RuntimeApiTest(unittest.TestCase):
                 mock.patch.object(api.Handler, "_load_registry"), \
                 mock.patch("subprocess.Popen") as spawn:
             handler.do_dispatch_tools()
-            self.assertTrue(handler.response[1]["ready"])
+            self.assertFalse(handler.response[1]["ready"])
+            self.assertIsNone(handler.response[1]["auto"])
+            self.assertTrue(LOCAL_SNAPSHOT["ready"])  # project the legacy response without mutating history
             handler.do_dispatch()
         self.assertEqual(handler.response[0], 503)
         self.assertFalse(handler.response[1]["ok"])
@@ -285,7 +287,7 @@ class RuntimeApiTest(unittest.TestCase):
         manager.catalog.return_value = {"ok": True, "connections": []}
         handler = FakeHandler(path="/api/setup")
         with mock.patch.object(api, "_ai_connections", return_value=manager), \
-                mock.patch.object(api.Handler, "_readiness_snapshot", return_value=NO_AI_SNAPSHOT), \
+                mock.patch.object(api, "local_runtime_readiness", return_value=NO_AI_SNAPSHOT["local"]), \
                 mock.patch.object(api, "lms_models") as models:
             handler.do_GET()
         self.assertEqual(handler.response[0], 200)

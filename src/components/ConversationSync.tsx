@@ -1,7 +1,7 @@
 /* eslint-disable react-refresh/only-export-components -- 純函式是同步 UI 的可驗證合約 */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { t } from '@/i18n'
-import type { ConversationScanReport, ConversationSummary, IndexData } from '@/types/data'
+import { t, useLang } from '@/i18n'
+import type { ConversationScanReport, ConversationSummary, IndexData, SourceReport } from '@/types/data'
 
 declare global {
   interface Window { acSetup?: { chooseDirectory: () => Promise<string | null> } }
@@ -236,6 +236,10 @@ export function scanRoots(scan?: ConversationScanReport): string[] {
 }
 
 const SCAN_REASON_TEXT: Record<string, string> = {
+  'invalid-line': '對話檔內有格式錯誤的紀錄。',
+  'file-changed': '檔案在同步期間有變動，請再試一次。',
+  'source-missing': '上次使用的來源已找不到，請確認資料夾位置。',
+  'metadata-error': '部分側欄資料無法確認。',
   'not-scanned': '尚未搜尋這些位置，請開始一次搜尋。',
   'legacy-cache': '目前使用舊版搜尋紀錄，重新搜尋才能確認涵蓋範圍。',
   'scan-failed': '搜尋程序沒有完成，請重新搜尋或縮小範圍。',
@@ -268,11 +272,16 @@ export function extraScanRoots(value: string): string[] {
 export async function requestConversationSync(
   fetcher: SyncFetch = fetch,
   signal?: AbortSignal,
-  options: { deep?: boolean; extraRoots?: string[] } = {},
+  options: { deep?: boolean; extraRoots?: string[]; retrySources?: string[] } = {},
 ): Promise<ConversationSyncResult> {
+  const retry = options.retrySources
+  if (retry && (!retry.length || retry.length > 32 || retry.some(id => !validSourceId(id))
+    || new Set(retry).size !== retry.length || options.deep || options.extraRoots?.length)) {
+    throw new Error(t('請只選擇要重試的來源。'))
+  }
   const response = await fetcher('/api/refresh', {
     method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ rescan: true, deep: options.deep === true, ...(options.extraRoots?.length ? { extraRoots: options.extraRoots } : {}) }),
+    body: JSON.stringify(retry ? { retrySources: retry } : { rescan: true, deep: options.deep === true, ...(options.extraRoots?.length ? { extraRoots: options.extraRoots } : {}) }),
   })
   const reply = await response.json().catch(() => null) as {
     ok?: boolean
@@ -289,8 +298,23 @@ export async function requestConversationSync(
   if (!index || typeof index !== 'object' || (index.conversations !== undefined && !Array.isArray(index.conversations))) {
     throw new Error('同步完成，但讀回的索引格式無法辨識，畫面先保留舊清單。')
   }
+  if (retry && (!Array.isArray(index.scan?.retried) || retry.length !== index.scan.retried.length
+    || !retry.every(id => index.scan?.retried?.includes(id)))) throw new Error(t('重試結果未確認，請重新檢查來源。'))
   const health = normalizeSourceHealth(reply.sources)
   return { index, sources: health.sources, malformedSources: health.malformed }
+}
+
+export function validSourceId(value: unknown): value is string {
+  return typeof value === 'string' && /^(codex|claude|kimi|qwen|cursor|grok|extra-[0-9a-f]{16})$/.test(value)
+}
+
+export function syncReports(index: IndexData | null) {
+  if (!Array.isArray(index?.sourceReports)) return []
+  return index.sourceReports.filter((row): row is SourceReport => !!row && validSourceId(row.sourceId)
+    && typeof row.label === 'string' && ['ready', 'optional', 'partial'].includes(row.state)
+    && (row.lastSuccessAt === null || typeof row.lastSuccessAt === 'string' && Number.isFinite(Date.parse(row.lastSuccessAt)))
+    && (row.partialReason === null || typeof row.partialReason === 'string')
+    && [row.readFiles, row.reusedFiles, row.retained].every(v => Number.isSafeInteger(v) && v >= 0))
 }
 
 interface ConversationSyncProps {
@@ -301,7 +325,9 @@ interface ConversationSyncProps {
 }
 
 export default function ConversationSync({ index, apiOk, onComplete, onClose }: ConversationSyncProps) {
+  const en = useLang() === 'en'
   const [state, setState] = useState<SyncState>('idle')
+  const [retrying, setRetrying] = useState<string[]>([])
   const [elapsed, setElapsed] = useState(0)
   const [resultIndex, setResultIndex] = useState<IndexData | null>(null)
   const [sourceHealth, setSourceHealth] = useState<ConversationSourceHealth[]>([])
@@ -327,6 +353,10 @@ export default function ConversationSync({ index, apiOk, onComplete, onClose }: 
   const hasFolderPicker = typeof window !== 'undefined' && typeof window.acSetup?.chooseDirectory === 'function'
   const scan = shownIndex?.scan
   const scanIncomplete = scanCoverageWarning(scan)
+  const reports = syncReports(shownIndex)
+  const failed = reports.filter(row => row.state === 'partial' || (SOURCE_IDS.includes(row.sourceId)
+    && sourceNeedsAttention(healthById.get(row.sourceId as SourceId))))
+  const retryIds = [...new Set(failed.map(row => row.sourceId))].slice(0, 32)
 
   useEffect(() => {
     if (state !== 'scanning') return
@@ -344,8 +374,9 @@ export default function ConversationSync({ index, apiOk, onComplete, onClose }: 
       .catch(failure => setError(failure instanceof Error ? failure.message : String(failure)))
   }
 
-  const sync = async () => {
-    if (state === 'scanning' || !apiOk) return
+  const sync = async (only: string[] = []) => {
+    if (state === 'scanning' || !apiOk || abortRef.current) return
+    setRetrying(only)
     startedAt.current = Date.now()
     setBeforeCounts(conversationSourceCounts(index))
     setElapsed(0)
@@ -357,7 +388,9 @@ export default function ConversationSync({ index, apiOk, onComplete, onClose }: 
     const controller = new AbortController()
     abortRef.current = controller
     try {
-      const result = await requestConversationSync(fetch, controller.signal, { deep, extraRoots: extraScanRoots(extraRoots) })
+      const result = await requestConversationSync(fetch, controller.signal,
+        only.length ? { retrySources: only } : { deep, extraRoots: extraScanRoots(extraRoots) })
+      if (controller.signal.aborted || abortRef.current !== controller) return
       const nextIndex = result.index
       setElapsed(Math.max(0, Math.floor((Date.now() - startedAt.current) / 1000)))
       setResultIndex(nextIndex)
@@ -447,6 +480,33 @@ export default function ConversationSync({ index, apiOk, onComplete, onClose }: 
         </ul>
       </section>
 
+      {reports.length > 0 && <section className="rounded-xl border border-line bg-panel px-4 py-3" aria-labelledby="source-last-sync">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 id="source-last-sync" className="text-sm font-semibold">{en ? 'Last successful sync by source' : '各來源上次成功同步時間'}</h2>
+          {retryIds.length > 0 && <button type="button" disabled={!apiOk || state === 'scanning'}
+            className="rounded-md border border-line2 px-3 py-2 text-sm hover:bg-elev disabled:opacity-40" onClick={() => void sync(retryIds)}>
+            {en ? `Retry failed sources (${retryIds.length})` : `只重試失敗來源（${retryIds.length}）`}
+          </button>}
+        </div>
+        <ul className="mt-2 divide-y divide-line">
+          {reports.filter(row => row.state !== 'optional' || failed.includes(row)).map(row => {
+            const partial = failed.includes(row)
+            return <li key={row.sourceId} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+              <div className="min-w-0 flex-1">
+                <strong className="break-words">{row.label}</strong>
+                <span className="ml-3 text-xs text-mute2">{row.lastSuccessAt ? new Date(row.lastSuccessAt).toLocaleString(en ? 'en-GB' : 'zh-TW') : en ? 'Not yet confirmed' : '尚無成功紀錄'}</span>
+                <p className="mt-1 text-xs text-mute2">{en ? `${row.readFiles} parsed · ${row.reusedFiles} unchanged · ${row.retained} previous conversations kept`
+                  : `重新讀取 ${row.readFiles} 個檔案 · 沿用 ${row.reusedFiles} 個未變更檔案 · 保留 ${row.retained} 份舊對話`}</p>
+                {row.partialReason && <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">{scanReasonText(row.partialReason)}</p>}
+              </div>
+              {partial && <button type="button" disabled={!apiOk || state === 'scanning'} onClick={() => void sync([row.sourceId])}
+                aria-label={en ? `Retry ${row.label}` : `重試 ${row.label}`}
+                className="rounded-md border border-line2 px-3 py-2 text-xs hover:bg-elev disabled:opacity-40">{en ? 'Retry' : '重試'}</button>}
+            </li>
+          })}
+        </ul>
+      </section>}
+
       <div
         className="grid gap-3 sm:grid-cols-2"
         aria-label={t('各 AI 對話同步狀態')}
@@ -460,7 +520,8 @@ export default function ConversationSync({ index, apiOk, onComplete, onClose }: 
           const attention = sourceNeedsAttention(health, { current: count, previous: beforeCounts[source.id] })
           const tone = sourceTone(health, count, attention)
           const reason = state === 'complete' ? sourceReasonText(health) : ''
-          const dot = state === 'scanning'
+          const scanning = state === 'scanning' && (!retrying.length || retrying.includes(source.id))
+          const dot = scanning
             ? 'animate-pulse bg-amber-500'
             : state === 'error' || tone === 'error'
               ? 'bg-red-500'
@@ -475,7 +536,7 @@ export default function ConversationSync({ index, apiOk, onComplete, onClose }: 
                 <span aria-hidden="true" className={`h-2.5 w-2.5 rounded-full ${dot}`} />
                 <h2 className="font-medium text-ink">{source.label}</h2>
                 <span className="ml-auto text-sm text-mute2">
-                  {state === 'scanning'
+                  {scanning
                     ? t('掃描中…')
                     : state === 'error'
                       ? t('同步失敗')

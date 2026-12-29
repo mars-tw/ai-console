@@ -1,8 +1,8 @@
 // 「📱 手機遙控」面板：token 不能在畫面上露出來、開關兩種狀態的按鈕要對。
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
-import RemotePanel, { type RemoteStatus } from './RemotePanel'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import RemotePanel, { parseRemoteStatus, requestRemote, type RemoteStatus } from './RemotePanel'
 import { maskUrl } from '@/lib/maskToken'
 
 const TOKEN = 'AbCdEfGhIjKlMnOpQrStUvWxYz012345'
@@ -29,6 +29,56 @@ describe('maskUrl', () => {
 })
 
 describe('RemotePanel', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('開啟手機配對只顯示遮罩與重新檢查，沒有完整權杖', () => {
+    const html = renderToStaticMarkup(createElement(RemotePanel, { initialStatus: on, startOpen: true }))
+    expect(html).toContain('重新檢查')
+    expect(html).toContain(maskUrl(on.url))
+    expect(html).not.toContain(TOKEN)
+  })
+
+  it('拒絕不完整、配對位址不符、未遮罩及格式錯誤的回覆', () => {
+    for (const value of [null, {}, { ...on, ok: false }, { ...off, enabled: 'false' },
+      { ...on, port: 5188 }, { ...on, url: on.url.replace('#t=', '?t=') },
+      { ...on, tokenTail: TOKEN }, { ...on, tailscale: false }, { ...on, enabled: false }]) {
+      expect(parseRemoteStatus(value)).toBeNull()
+    }
+    expect(parseRemoteStatus({ ...on, error: TOKEN })).toEqual(on)
+    expect(parseRemoteStatus(off)).toEqual(off)
+    const html = renderToStaticMarkup(createElement(RemotePanel, { initialStatus: { ...on, ok: false }, startOpen: true }))
+    expect(html).toContain('無法確認遙控狀態')
+    expect(html).not.toContain('遙控關著')
+    expect(html).not.toContain('複製完整網址')
+    expect(html).not.toContain('開啟遙控')
+    expect(html).not.toContain(TOKEN)
+  })
+
+  it('操作逾時只以 GET 重查一次，不重送換權杖請求', async () => {
+    const fetch = vi.fn().mockRejectedValueOnce(new Error('timeout')).mockResolvedValueOnce(Response.json(off))
+    vi.stubGlobal('fetch', fetch)
+    expect(await requestRemote(new AbortController().signal, 'rotate')).toEqual({ status: off, uncertain: true })
+    expect(fetch.mock.calls.map(([path, init]) => [path, init.method ?? 'GET'])).toEqual([
+      ['/api/remote/rotate', 'POST'], ['/api/remote', 'GET'],
+    ])
+  })
+
+  it('未確認關閉且重讀失敗時不沿用舊 QR 或顯示已關閉', async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json(on))
+      .mockResolvedValueOnce(Response.json(off, { status: 403 }))
+    vi.stubGlobal('fetch', fetch)
+    expect(await requestRemote(new AbortController().signal, 'disable')).toEqual({ status: null, uncertain: true })
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('面板離開後不另發重查請求', async () => {
+    const controller = new AbortController()
+    const fetch = vi.fn().mockImplementation(async () => { controller.abort(); throw new Error('aborted') })
+    vi.stubGlobal('fetch', fetch)
+    await requestRemote(controller.signal, 'enable')
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
   it('收著的時候只顯示標題與狀態，不畫網址', () => {
     // localStorage 在 SSR 環境不存在 → 預設收著
     const html = render(on)

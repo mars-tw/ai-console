@@ -31,6 +31,8 @@ export {}
 declare global {
   interface Window {
     acOpenCode?: {
+      discover(): Promise<{ installed: boolean; bridgeReady: boolean }>
+      heartbeat(): Promise<{ mcp: OpenCodeMcpState | 'unconfirmed' }>
       status(): Promise<OpenCodeReply>
       open(input: OpenCodeSelection): Promise<OpenCodeReply>
       reconnect(input: OpenCodeSelection & { confirmInterrupt: true }): Promise<OpenCodeReply>

@@ -8,9 +8,9 @@ export interface WorkState {
   dispatches: DispatchRecord[] | null; runtimeSessions: DispatchRecord[]
 }
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
-const states = new Set(['running', 'waiting', 'failed', 'stopped', 'unknown'])
+const states = new Set(['running', 'waiting', 'failed', 'stopped', 'cancelled', 'unknown'])
 const phases = new Set(['running', 'idle', 'ended', 'not_observed', 'unverified'])
-const outcomes = new Set(['unknown', 'failed', 'stopped', 'blocked'])
+const outcomes = new Set(['unknown', 'failed', 'stopped', 'blocked', 'cancelled'])
 export function validateWorkState(raw: unknown): WorkState | null {
   if (!object(raw) || raw.ok !== true || raw.schemaVersion !== 1 || typeof raw.checkedAt !== 'string' || !Number.isFinite(Date.parse(raw.checkedAt))
     || typeof raw.validForMs !== 'number' || raw.validForMs <= 0 || raw.validForMs > 15000 || typeof raw.coverage !== 'string'
@@ -22,6 +22,7 @@ export function validateWorkState(raw: unknown): WorkState | null {
   }
   for (const tool of Object.values(raw.tools)) if (!object(tool) || ['label', 'status', 'last_active', 'role'].some((key) => typeof tool[key] !== 'string') || typeof tool.rate_limited !== 'boolean') return null
   if (Array.isArray(raw.projects) && raw.projects.some((row: unknown) => !object(row) || ['project_id', 'title', 'status', 'updated_at', 'updated_by', 'next_step'].some((key) => typeof row[key] !== 'string') || typeof row.needs_handoff !== 'boolean')) return null
+  const seen = new Set<string>()
   for (const row of [...(Array.isArray(raw.dispatches) ? raw.dispatches : []), ...raw.runtimeSessions]) {
     if (!object(row) || typeof row.id !== 'string' || !row.id.trim() || typeof row.tool !== 'string' || typeof row.task !== 'string'
       || !states.has(String(row.state)) || !phases.has(String(row.runtimePhase)) || !outcomes.has(String(row.taskOutcome))
@@ -30,6 +31,21 @@ export function validateWorkState(raw: unknown): WorkState | null {
       || (row.evidence.terminal !== null && typeof row.evidence.terminal !== 'string')
       || (row.state === 'failed' && row.taskOutcome !== 'failed') || (row.state === 'stopped' && row.taskOutcome !== 'stopped')
       || (row.state === 'running' && (row.runtimePhase !== 'running' || row.evidence.process !== 'verified' || row.cancelOrderPending))) return null
+    if (seen.has(row.id)) return null
+    seen.add(row.id)
+    // Accept old snapshots only as unconfirmed legacy evidence. New producers
+    // always send the four fields together. Never accept an invented success.
+    if (['source', 'observedAt', 'receiptId', 'outcome'].some(key => key in row)) {
+      const runtime = raw.runtimeSessions.includes(row)
+      if (row.source !== (runtime ? 'runtime_session' : 'registry') || row.origin !== row.source
+        || row.observedAt !== raw.checkedAt || row.outcome !== row.taskOutcome
+        || (row.receiptId !== null && (typeof row.receiptId !== 'string' || !/^rcpt-[a-f0-9]{24}$/.test(row.receiptId)
+          || runtime || !row.evidence.terminal || row.cancelOrderPending || row.state === 'running'))
+        || (row.outcome !== 'unknown' && !row.receiptId)
+        || (row.state === 'cancelled' && row.outcome !== 'cancelled')
+        || (row.cancelOrderPending && (row.state !== 'unknown' || row.outcome !== 'unknown'))
+        || (runtime && row.state === 'running' && row.evidence.activityFresh !== true)) return null
+    }
   }
   return raw as unknown as WorkState
 }
@@ -65,6 +81,25 @@ export async function readWorkStateOnce(outer: AbortSignal, doFetch: typeof fetc
     request.abort()
   }
 }
+/** A legacy log/body is for inspection, not evidence of completion. */
+export function reconcileHistory<T extends DispatchRecord>(
+  history: readonly T[], snapshot: WorkState | null, fresh: boolean,
+): (T & DispatchRecord)[] {
+  const evidence = new Map((fresh && snapshot?.sources.registry.state === 'ready'
+    ? snapshot.dispatches ?? [] : []).map(entry => [entry.id, entry]))
+  return history.map(row => {
+    const truth = evidence.get(row.id)
+    const unavailable = !truth || truth.source !== 'registry' || truth.observedAt !== snapshot?.checkedAt
+      || truth.tool !== row.tool || (row.started || '') !== (truth.started || '')
+      || (truth.taskOutcome !== 'unknown' && !truth.receiptId)
+    if (unavailable || row.cancelOrderPending || truth.cancelOrderPending) {
+      return { ...row, alive: false, state: 'unknown', receiptId: null, taskOutcome: 'unknown',
+        outcome: 'unknown', cancelOrderPending: !!(row.cancelOrderPending || truth?.cancelOrderPending) }
+    }
+    return { ...row, ...truth, task: row.task, log: row.log, cwd: row.cwd, mode: row.mode }
+  })
+}
+
 export type ObservationState = 'off' | 'observing' | 'hidden' | 'offscreen' | 'limit' | 'unmounted'
 interface Options { read?: (signal: AbortSignal) => Promise<WorkState>; onData: (snapshot: WorkState) => void; onReadState: (state: 'loading' | 'ready' | 'error') => void; onObservation: (state: ObservationState) => void }
 /** One request at a time; explicit 5-second observations expire after 2 minutes. */

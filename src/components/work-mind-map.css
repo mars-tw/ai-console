@@ -155,7 +155,7 @@
 .wm-hub--selected { border-color: var(--wm-accent); box-shadow: 0 12px 30px rgb(0 70 55 / .18); }
 .wm-hub strong { font-size: 15px; }
 .wm-hub small { color: var(--wm-muted); font: 700 9px/1.2 ui-monospace, monospace; letter-spacing: .1em; }
-.wm-hub-orbit { display: grid; place-items: center; width: 45px; height: 45px; border: 1px solid var(--wm-accent); border-radius: 50%; color: var(--wm-accent); background: var(--wm-soft); font-size: 28px; line-height: 1; }
+
 .wm-more { width: 100%; color: var(--wm-accent); }
 .wm-more-tasks { width: auto; margin-top: 10px; }
 .wm-detail { margin-top: 14px; border: 1px solid var(--wm-border); border-radius: 14px; padding: 15px 17px; background: var(--wm-panel); min-width: 0; }
@@ -185,3 +185,6 @@
   .wm *, .wm *::before, .wm *::after { animation: none !important; transition: none !important; }
   .wm-node:hover, .wm-hub:hover { transform: none; }
 }
+.wm-studio-face {display:block;width:46px;height:46px;background:url('/office/illustrated/profiles.webp') 0 0 / 400% 200%;border-radius:50%}
+.wm-hub {padding:0 0 12px;overflow:hidden;min-width:132px;width:100%;max-width:166px}
+.wm-office-view {display:block;background:url('/office/illustrated/studio.webp') center 44% / cover;width:100%;height:84px;margin-bottom:5px}

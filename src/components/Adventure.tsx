@@ -7,13 +7,21 @@ import type { Backup } from '@/rpg/backup'
 import { canExplore, type CampChoice, type TrailTier } from '@/rpg/expedition'
 import { ownership, retryOwnership, subscribeOwner } from '@/rpg/ownership'
 import { trainingPlan } from '@/rpg/training'
+import { CALLINGS, claimQuest, guildOf, questState, type Tactic } from '@/rpg/guild'
+import { TRAILS } from '@/rpg/expedition'
+import { compareGear, forSlot } from '@/rpg/compareGear'
+import { equipmentArt, playerArt, townArt, unitArt, type IconName } from '@/rpg/artwork'
+import { Emblem, Illustration } from './Illustration'
+import { Journal, Profession } from './Guild'
+import SkillBook from './SkillBook'
 import './adventure.css'
+import './guild.css'
 import { getLang, itemLabel, t, useLang } from '@/i18n'
 import { useReadable } from '@/theme'
-import { DUNGEONS, RARITY_ORDER, SKILLS_OF_LINE, SKILL_BY_ID, ZONES } from '@/rpg/data'
+import { DUNGEONS, RARITY_ORDER, SKILL_BY_ID, ZONES } from '@/rpg/data'
 import {
   activeLoadout, attrLeft, autoEquipBest, collect, computeStats, isUpgrade,
-  itemById, itemScore, junkOf, leaveCamp, linePoints, needsCollection, skillLeft, skillUnlocked, startBattle, startExpedition, stepBattle,
+  itemById, itemScore, junkOf, leaveCamp, linePoints, needsCollection, skillLeft, startBattle, startExpedition, stepBattle,
   xpForLevel, type Battle,
 } from '@/rpg/engine'
 import { SHOP, type BuyResult, type ShopEntry } from '@/rpg/shop'
@@ -33,7 +41,7 @@ import {
   armRestart, cancelRestart, drainPending, restartPending, restartRemainingSeconds,
   setAuto as setSessionAuto, setMounted, setRestart, TICK_MS,
 } from '@/rpg/session'
-import { commitOrder, guard, setFocus, stepTurn, drinkPotion, petXpForLevel } from '@/rpg/engine'
+import { commitOrder, commitSignature, mainLineOf, guard, setFocus, stepTurn, drinkPotion, petXpForLevel } from '@/rpg/engine'
 import {
   AFFIX_NAME, AFFIX_PCT, ALLY_CAT_NAME, ALLY_ROLE_COLOR, ALLY_ROLE_NAME,
   ATTRS, ATTR_NAME, LINES, LINE_NAME, RARITY_COLOR,
@@ -80,22 +88,32 @@ const SLOT_ICON: Record<Slot, string> = {
 }
 function iconFor(it: Item): string {
   const hit = NOUN_ICON.find(([n]) => it.name.includes(n))
-  return `icon-${hit ? hit[1] : SLOT_ICON[it.slot]}`
+  return hit ? hit[1] : SLOT_ICON[it.slot]
 }
 
-function ItemIcon({ it, size = 22 }: { it: Item; size?: number }) {
-  return (
-    <span
-      className="inline-block flex-none rounded-sm"
-      style={{
-        width: size, height: size,
-        backgroundImage: `url(/office/rpg/icons/${iconFor(it)}.png)`,
-        backgroundSize: 'contain', backgroundRepeat: 'no-repeat', backgroundPosition: 'center',
-        imageRendering: 'pixelated',
-        boxShadow: `inset 0 0 0 1px ${RARITY_COLOR[it.rarity]}55`,
-      }}
-    />
-  )
+function ItemIcon({ it, size = 38 }: { it: Item; size?: number }) {
+  return <Illustration className="gear-icon" sprite={equipmentArt(iconFor(it))}
+    style={{ width:size, height:size, borderColor: RARITY_COLOR[it.rarity] }} />
+}
+
+function ComparePanel({ hero, it }: { hero: Hero; it: Item }) {
+  const en = useLang() === 'en'
+  const { current, before, after, removing } = compareGear(hero, it)
+  const fields = [
+    ['atk', t('攻擊')], ['def', t('防禦')], ['hpMax', t('生命')], ['mpMax', t('魔力')],
+    ['crit', t('暴擊')], ['haste', t('急速')], ['leech', en ? 'Life steal' : '吸血'],
+  ] as const
+  return <div className="gear-comparison">
+    <span>{removing ? (en ? 'After removing' : '卸下後') : (en ? 'Replace' : '替換')} · {current ? itemLabel(current.name) : t('（空）')}</span>
+    <div>{fields.map(([key,label])=>{
+      const pct = key === 'crit' || key === 'haste' || key === 'leech'
+      const change = after[key] - before[key]
+      const display = (n: number) => pct ? (n*100).toFixed(1)+'%' : n.toString()
+      return <div key={key} data-delta={change === 0 ? 'same' : change>0 ? 'up' : 'down'}>
+        <small>{label}</small><b>{display(before[key])} → {display(after[key])}</b>
+      </div>
+    })}</div>
+  </div>
 }
 
 function ItemLine({ it, dim }: { it: Item; dim?: boolean }) {
@@ -127,17 +145,8 @@ interface Props {
   tools: Record<string, ToolStatus>
 }
 
-/** 寵物小圖示：直接用打包好的寵物圖，縮到一行文字的高度 */
 function PetIcon({ art }: { art: string }) {
-  return (
-    <img
-      src={`/office/rpg/pets/${art}.png`}
-      alt=""
-      className="h-5 w-5 flex-none object-contain"
-      style={{ imageRendering: 'pixelated' }}
-      onError={(e) => { (e.currentTarget as HTMLImageElement).style.visibility = 'hidden' }}
-    />
-  )
+  return <Illustration sprite={unitArt(art)} className="h-10 w-10 flex-none" />
 }
 
 /**
@@ -190,6 +199,15 @@ export default function Adventure(props: Props) {
   return <AdventureGame {...props} />
 }
 
+function cursorFor(battle: Battle | null): MapCursor | undefined {
+  return battle ? {
+    mode: battle.expedition ? 'trail' : battle.kind,
+    region: battle.kind === 'field' ? battle.placeId : ZONES[0].id,
+    dungeon: battle.kind === 'dungeon' ? battle.placeId : DUNGEONS[0].id,
+    tier: battle.expedition?.tier ?? 'normal',
+  } : undefined
+}
+
 function AdventureGame({ tools }: Props) {
   const en = useLang() === 'en'
   const txt = (zh: string, english: string) => en ? english : zh
@@ -206,14 +224,12 @@ function AdventureGame({ tools }: Props) {
   const speed = hero.play?.speed ?? 1
   const camp = battle?.expedition?.camp === true
   const running = !!battle && !battle.over && !camp
-  const [tab, setTab] = useState<'trail' | 'hero' | 'party' | 'skills' | 'gear' | 'bag' | 'shop' | 'gacha' | 'secret'>('trail')
-  const [cursor, setCursor] = useState<MapCursor | undefined>(() => battle ? {
-    mode: battle.expedition ? 'trail' : battle.kind,
-    region: battle.kind === 'field' ? battle.placeId : ZONES[0].id,
-    dungeon: battle.kind === 'dungeon' ? battle.placeId : DUNGEONS[0].id,
-    tier: battle.expedition?.tier ?? 'normal',
-  } : undefined)
-  const [trainingLine, setTrainingLine] = useState<Line>('melee')
+  const [tab, setTab] = useState<'trail' | 'journal' | 'hero' | 'party' | 'skills' | 'gear' | 'bag' | 'shop' | 'gacha' | 'secret'>('trail')
+  const [cursor, setCursor] = useState<MapCursor | undefined>(() => cursorFor(battle))
+  const [study, setTrainingLine] = useState<Line>()
+  const [questPage, setQuestPage] = useState<string>()
+  const career = hero.guild?.path ?? mainLineOf(hero)
+  const trainingLine = study ?? career
   const [pendingReset, setPendingReset] = useState(false)
   const top = useRef<HTMLDivElement>(null)
   const noticeTimer = useRef(0)
@@ -222,6 +238,7 @@ function AdventureGame({ tools }: Props) {
   // 背包篩選
   const [fSlot, setFSlot] = useState<Slot | 'all'>('all')
   const [fRarity, setFRarity] = useState<Rarity | 'all'>('all')
+  const [compareId, setCompareId] = useState('')
   const [fUpgrade, setFUpgrade] = useState(false)
   const [fSort, setFSort] = useState<'score' | 'ilvl' | 'rarity'>('score')
   const [notice, setNotice] = useState<{ message: string; en: boolean } | null>(null)
@@ -429,6 +446,7 @@ function AdventureGame({ tools }: Props) {
     cancelRestart()
     battleRef.current = b
     setBattle(b)
+    setCursor(cursorFor(b))
     setAutoRestartCancelled(false)
     setAutoRestartSeconds(null)
     const current = heroRef.current
@@ -601,6 +619,7 @@ function AdventureGame({ tools }: Props) {
   /** 下令：手動模式按技能就等於「這回合我用這招」，按下去整個回合開始結算 */
   const castSkill = (id: string | null) => act((b) => commitOrder(b, id, b.focus, heroRef.current))
   const drink = (kind: 'hp' | 'mp') => act((b, h) => drinkPotion(b, h, kind))
+  const castSignature = () => act(b => commitSignature(b))
   const doGuard = () => act((b) => guard(b))
   const focusOn = (uid: string) => act((b) => setFocus(b, uid))
 
@@ -632,6 +651,7 @@ function AdventureGame({ tools }: Props) {
         return
       }
       if (k === ' ' && el?.tagName !== 'BUTTON') { e.preventDefault(); castSkill(null); return }
+      if (k === 'r') { e.preventDefault(); castSignature(); return }
       if (k === 'g') { e.preventDefault(); doGuard(); return }
       if (k === 'h') { e.preventDefault(); drink('hp'); return }
       if (k === 'm') { e.preventDefault(); drink('mp'); return }
@@ -966,7 +986,10 @@ function AdventureGame({ tools }: Props) {
     setAutoRestartSeconds(null)
     setAutoRestartCancelled(false)
     setPulls([])
-    setCursor(undefined)
+    setCursor(cursorFor(resumed))
+    setTrainingLine(undefined)
+    setQuestPage(undefined)
+    setCompareId('')
     setPendingReset(false)
     setFSlot('all')
     setFRarity('all')
@@ -1014,8 +1037,26 @@ function AdventureGame({ tools }: Props) {
     setNotice(null)
     act(b => leaveCamp(b, choice))
   }
+  const setTactic = (tactic: Tactic) => update(h => { guildOf(h).tactic = tactic })
+  const chooseClass = (line: Line) => {
+    setTrainingLine(line)
+    update(h => { guildOf(h).path = line })
+  }
+  const openJournal = (region?: string) => { setQuestPage(region); setTab('journal') }
+  const viewTrail = (id: string) => {
+    if (battleRef.current && !battleRef.current.over) return
+    if (battleRef.current?.over) quit()
+    setCursor({ mode:'trail', region:id, tier:'normal', dungeon:cursor?.dungeon ?? DUNGEONS[0].id })
+    setTab('trail')
+  }
+  const rewards = TRAILS.filter(z => questState(hero, z.id).ready).length
+  const tabArt: Record<typeof tab, IconName> = {
+    trail:'map', journal:'quest', hero:'helmet', party:'faith', skills:'book', gear:'melee',
+    bag:'bag', shop:'gold', gacha:'chest', secret:'star',
+  }
   const tabs = [
     ['trail', camp ? txt('營地', 'Camp') : battle ? txt('戰鬥', 'Battle') : txt('地圖', 'Map'), 0],
+    ['journal', txt('遠征誌', 'Journal'), rewards],
     ['hero', txt('角色', 'Hero'), attrPts],
     ['party', txt('隊伍', 'Party'), 0],
     ['skills', txt('技能', 'Skills'), skillPts],
@@ -1030,28 +1071,24 @@ function AdventureGame({ tools }: Props) {
       <div className="ember-frame">
         <header className="ember-hud">
           <div className="ember-brand">
-            <svg width="34" height="36" viewBox="0 0 34 36" fill="none" aria-hidden="true">
-              <path d="M17 1l14 8v18l-14 8-14-8V9z" stroke="currentColor" strokeWidth="2" />
-              <path d="M17 4l3 10 8 4-8 3-3 11-3-11-8-3 8-4z" fill="currentColor" />
-              <path d="M17 14l4 4-4 4-4-4z" fill="#142726" />
-            </svg>
+            <Emblem name="crest" size={51} />
             <div><h1>{txt('星火遠征', 'Ember Trails')}</h1><small>{en ? 'ADVENTURE' : 'EMBER TRAILS'}</small></div>
           </div>
           <button className="ember-profile" onClick={() => setTab('hero')}>
-            <img alt="" src={'/office/rpg/hero/' + (hero.look === 'heroine' ? 'heroine' : 'hero') + '-stand.png'} />
-            <div><b>{t(hero.name)}</b> Lv.{hero.level}
+            <Illustration sprite={playerArt(hero.look,career)} className="rpg-avatar-hud" />
+            <div><b>{hero.name === '你' ? CALLINGS[career].name[en ? 1 : 0] : hero.name}</b> Lv.{hero.level}
               <Bar v={hero.xp} max={xpNeed} color="#89e5bc" h={4} />
               <small>{hero.xp} / {xpNeed} XP</small>
             </div>
           </button>
           <button className="ember-purse" onClick={() => setTab('shop')} aria-label={txt('商店，金幣 ', 'Shop, gold ') + hero.gold}>
-            <i aria-hidden="true" />{hero.gold.toLocaleString(en ? 'en-US' : 'zh-TW')}
+            <Emblem name="gold" size={25} />{hero.gold.toLocaleString(en ? 'en-US' : 'zh-TW')}
           </button>
         </header>
         <nav className="ember-tabs" aria-label={txt('冒險選單', 'Adventure menu')}>
           {tabs.map(([key, label, count]) => <button key={key} aria-pressed={key === tab} data-tab={key}
-            onClick={() => { setNotice(null); setPendingReset(false); setTab(key) }}>
-            {label}{count > 0 && <small>{key === 'bag' ? '' : '+'}{count}</small>}
+            onClick={() => { setNotice(null); setPendingReset(false); if (key === 'journal') openJournal(); else setTab(key) }}>
+            <Emblem name={tabArt[key]} size={20} />{label}{count > 0 && <small>{key === 'bag' ? '' : '+'}{count}</small>}
           </button>)}
         </nav>
         {notice?.en === en && <div role="status" className="ember-notice">{notice.message}</div>}
@@ -1083,17 +1120,31 @@ function AdventureGame({ tools }: Props) {
             onPotion={() => update(h => { h.autoPotion = h.autoPotion === false })}
             onGuardMode={() => settings({ autoGuard: !hero.play?.autoGuard })}
             onQuit={quit} onCancel={stopRestart} onChoice={choose}
-            onOrder={castSkill} onGuard={doGuard} onFocus={focusOn} onDrink={drink} />
-            : <TrailMap hero={hero} cursor={cursor} onSelect={setCursor} onPotion={() => update(h => { h.autoPotion = h.autoPotion === false })} onGo={go} onParty={() => setTab('party')} auto={auto} onAuto={toggleAuto} />}
+            onSignature={castSignature} onTactic={setTactic} onOrder={castSkill} onGuard={doGuard} onFocus={focusOn} onDrink={drink} />
+            : <TrailMap hero={hero} onMap={openJournal} cursor={cursor} onSelect={setCursor} onPotion={() => update(h => { h.autoPotion = h.autoPotion === false })} onGo={go} onParty={() => setTab('party')} auto={auto} onAuto={toggleAuto} />}
         </fieldset>}
-        {tab !== 'trail' && <section className="ember-workspace bg-panel">
-          <h2>{tabs.find(row => row[0] === tab)?.[1]}</h2>
+        {tab === 'journal' && <fieldset disabled={persistence !== 'ready'}>
+          <Journal hero={hero} initial={questPage} occupied={!!battle && !battle.over} onTravel={viewTrail}
+            onTrack={id => update(h => { const g = guildOf(h); g.tracked = g.tracked === id ? undefined : id })}
+            onClaim={id => {
+              const q = questState(heroRef.current, id)
+              if (!q.ready) return
+              update(h => { claimQuest(h, id) })
+              flash(txt('章節獎勵已領取','Chapter reward claimed') + ' · ' + q.gold + txt(' 金幣、2 瓶生命藥水',' gold, 2 HP potions'))
+            }} />
+        </fieldset>}
+        {tab !== 'trail' && tab !== 'journal' && <section className="ember-workspace bg-panel">
+          {tab !== 'hero' && <div className="rpg-room-heading">
+            <Illustration sprite={townArt(tab === 'gear' || tab === 'bag' ? 2 : tab === 'shop' || tab==='gacha' ? 3 : tab==='skills' ? 0 : 1)} />
+            <h2><Emblem name={tabArt[tab]} size={33} /> {tabs.find(row => row[0] === tab)?.[1]}</h2>
+          </div>}
           {!!battle && !battle.over && ['hero', 'party', 'skills', 'gear', 'bag'].includes(tab) && <p className="mb-3 text-xs text-mute">
             {battle.expedition
               ? txt('本次遠征會保留出發時的隊伍與配置。調整將在下次出發生效。', 'This expedition keeps its original party and build. Changes apply on your next departure.')
               : txt('隊員可以隨時替換。裝備、套裝、寵物和配點將在下次出發生效。', 'Switch party members anytime. Gear, sets, pets and training apply on your next departure.')}
           </p>}
           <fieldset disabled={persistence !== 'ready'}>
+          {tab === 'hero' && <Profession hero={hero} line={career} onLine={chooseClass} onTactic={setTactic} />}
           {tab === 'hero' && <div className="ember-hero-grid">
         {/* ── 角色 ── */}
         <div className="min-w-0 flex-1 rounded border border-line bg-panel p-3">
@@ -1311,80 +1362,48 @@ function AdventureGame({ tools }: Props) {
           </div>
         </div>
           </>}
-        {tab === 'skills' && (
-          <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
-            {LINES.map((line) => (
-              <div key={line}>
-                <div className="mb-1 text-xs font-bold" style={{ color: tone(LINE_COLOR[line]) }}>
-                  {t(LINE_NAME[line])} <span className="text-mute2">{t('已投 {n} 點', { n: linePoints(lo, line) })}</span>
-                </div>
-                <div className="flex flex-col gap-1">
-                  {SKILLS_OF_LINE(line).map((sk) => {
-                    const lv = lo.skills[sk.id] ?? 0
-                    const open = skillUnlocked(lo, sk.id)
-                    return (
-                      <button
-                        key={sk.id}
-                        title={`${t(sk.desc)}${open ? '' : t('（需要 {line} 投入 {n} 點）', { line: t(LINE_NAME[line]), n: sk.req })}`}
-                        className="flex items-center gap-1.5 rounded border border-line px-2 py-1 text-left text-xs hover:bg-elev disabled:opacity-60 dark:disabled:opacity-40"
-                        disabled={!open || skillPts <= 0 || lv >= sk.maxLv}
-                        onClick={() => addSkill(sk.id)}
-                      >
-                        <span className={open ? '' : 'text-mute3'}>{t(sk.name)}</span>
-                        <span className="ml-auto text-mute2">{lv}/{sk.maxLv}</span>
-                        {open && skillPts > 0 && lv < sk.maxLv && <span className="text-emerald-700 dark:text-emerald-400">+</span>}
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+        {tab === 'skills' && <SkillBook hero={hero} career={career} haste={stats.haste} onTrain={addSkill} />}
 
         {tab === 'gear' && (
-          <>
-            {/* 裝備分頁頂部提供一鍵擇優裝備，方便玩家快速換上各部位最佳裝備，不用特地切到背包分頁。 */}
-            <div className="mb-2 flex items-center justify-end">
-              <button
-                className="rounded bg-emerald-700 px-2 py-0.5 text-xs text-white hover:bg-emerald-600"
-                onClick={equipBest}
-              >
+          <div className="gear-room">
+            <div className="gear-statline">
+              <b>{t(lo.name)} · Lv.{hero.level}</b>
+              <span>{t('攻擊')} {stats.atk} · {t('防禦')} {stats.def} · {t('生命')} {stats.hpMax}</span>
+              <button className="rounded bg-emerald-700 px-3 py-1 text-sm text-white hover:bg-emerald-600" onClick={equipBest}>
                 {t('⚡ 一鍵擇優裝備')}
               </button>
             </div>
-            <div className="grid gap-1.5 md:grid-cols-2">
-              {SLOTS.map((s) => {
+            <div className="gear-doll">
+              <div className="gear-figure">
+                <Illustration className="gear-backdrop" sprite={townArt(2)} />
+                <Illustration className="gear-standing" sprite={playerArt(hero.look,career)} />
+                <b>{CALLINGS[career].name[en ? 1 : 0]}</b>
+              </div>
+              {SLOTS.map((s, index) => {
                 const it = itemById(hero, lo.equipped[s])
-                return (
-                  <div key={s} className="flex items-center gap-2 rounded border border-line px-2 py-1 text-xs">
-                    {it ? <ItemIcon it={it} /> : <span className="inline-block h-[22px] w-[22px] flex-none rounded-sm bg-app" />}
-                    <span className="w-12 flex-none text-mute2">{t(SLOT_NAME[s])}</span>
-                    <div className="min-w-0 flex-1 truncate">
-                      {it ? <ItemLine it={it} /> : <span className="text-mute3">{t('（空）')}</span>}
-                    </div>
-                    {it ? (
-                      <button className="flex-none text-mute2 hover:text-ink2" onClick={() => unequip(s)}>{t('卸下')}</button>
-                    ) : (
-                      <button
-                        className="flex-none text-emerald-700 dark:text-emerald-400 hover:underline"
-                        onClick={() => {
-                          // 點選空槽直接切到背包並自動套用該部位篩選。
-                          // 若不提供此按鈕，玩家看見空位卻無法直接前往挑選對應部位裝備，操作中斷。
-                          setFSlot(s)
-                          setTab('bag')
-                        }}
-                      >
-                        {t('挑選')}
-                      </button>
-                    )}
-                  </div>
-                )
+                const count = forSlot(hero,s)
+                return <div className="gear-slot" key={s} data-equipment={s}
+                  style={{ gridColumn: index < 4 ? 1 : 3, gridRow: index%4 + 1 }}>
+                  <button type="button" data-choose-slot={s} onClick={() => {
+                    setFSlot(s)
+                    setFUpgrade(false)
+                    setFRarity('all')
+                    setCompareId('')
+                    setTab('bag')
+                  }}>
+                    {it ? <ItemIcon it={it} size={48} /> : <Illustration className="gear-empty" sprite={equipmentArt(SLOT_ICON[s])}/>}
+                    <span>
+                      <small>{t(SLOT_NAME[s])} · {count} {txt('件','items')}</small>
+                      <strong>{it ? itemLabel(it.name) + (it.plus ? ' +' + it.plus : '') : t('（空）')}</strong>
+                      <small>{it ? t(RARITY_NAME[it.rarity]) + ' · iLv ' + it.ilvl : t('挑選')}</small>
+                    </span><b>›</b>
+                  </button>
+                  {it && <button type="button" className="gear-takeoff" onClick={()=>unequip(s)}>{t('卸下')}</button>}
+                </div>
               })}
             </div>
-          </>
+          </div>
         )}
-
         {tab === 'bag' && (
           <>
             {/* 篩選列 */}
@@ -1453,7 +1472,11 @@ function AdventureGame({ tools }: Props) {
                   <div key={it.id} data-enh-row className={`flex flex-wrap items-center gap-2 rounded border px-2 py-1 text-xs ${fxTone}`}>
                     <ItemIcon it={it} />
                     <span className="w-12 flex-none text-mute2">{t(SLOT_NAME[it.slot])}</span>
-                    <div className="min-w-32 flex-1 truncate"><ItemLine it={it} dim={equipped} /></div>
+                    <div className="gear-info"><ItemLine it={it} /></div>
+                    <button type="button" className="gear-compare" aria-expanded={compareId===it.id}
+                      onClick={()=>setCompareId(compareId===it.id ? '' : it.id)}>
+                      {compareId===it.id ? txt('收合','Close') : txt('比較','Compare')}
+                    </button>
                     {better && <span className="flex-none text-emerald-700 dark:text-emerald-400" title={t('比目前裝著的好')}>▲</span>}
                     <span className="flex-none text-mute3">{itemScore(it)}</span>
                     <button
@@ -1487,6 +1510,7 @@ function AdventureGame({ tools }: Props) {
                     {!inUse && !it.unique && !it.locked && <button disabled={enhancing} className="flex-none text-mute2 hover:text-red-400" onClick={() => sell(it)}>{t('賣')}</button>}
                     {!equipped && inUse && <span className="flex-none text-mute2">{txt('其他套裝', 'Other set')}</span>}
                     {equipped && <span className="flex-none text-mute3">{t('使用中')}</span>}
+                    {compareId===it.id && <ComparePanel hero={hero} it={it} />}
                   </div>
                 )
               })}

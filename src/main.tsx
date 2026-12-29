@@ -1,11 +1,10 @@
-import { StrictMode } from 'react'
+import { lazy, StrictMode, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter } from 'react-router'
 import './index.css'
-import App from './App.tsx'
 import ErrorBoundary from './components/ErrorBoundary'
 import { initTheme } from './theme'
-import MobileApp from './mobile/MobileApp'
+const App = lazy(() => import('./App'))
+const MobileApp = lazy(() => import('./mobile/MobileApp'))
 
 // 在 React 掛載之前就套用，不然會先閃一下另一個主題
 initTheme()
@@ -17,13 +16,9 @@ const isMobileRemote = location.pathname === '/m' || location.pathname.startsWit
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
-      {isMobileRemote ? (
-        <MobileApp />
-      ) : (
-        <BrowserRouter>
-          <App />
-        </BrowserRouter>
-      )}
+      <Suspense fallback={<div role="status" className="p-6 text-sm text-mute2">AI Console…</div>}>
+        {isMobileRemote ? <MobileApp /> : <App />}
+      </Suspense>
     </ErrorBoundary>
   </StrictMode>,
 )

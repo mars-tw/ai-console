@@ -1,3 +1,6 @@
+import { Emblem, Illustration } from './Illustration'
+import { unitArt, playerArt, skillArt } from '@/rpg/artwork'
+import { CALLINGS, ORDERS, TACTICS, type Tactic } from '@/rpg/guild'
 import BattleScene from './BattleScene'
 import { MedalStars } from './TrailMap'
 import { t, useLang } from '@/i18n'
@@ -12,6 +15,7 @@ export interface BattleControls {
   onAuto: () => void; onPause: () => void; onSpeed: () => void
   onPotion: () => void; onGuardMode: () => void; onQuit: () => void; onCancel: () => void
   onChoice: (choice: CampChoice) => void
+  onSignature: () => void; onTactic: (mode: Tactic) => void
   onOrder: (id: string | null) => void; onGuard: () => void
   onFocus: (uid: string) => void; onDrink: (type: 'hp' | 'mp') => void
 }
@@ -35,6 +39,9 @@ export default function TrailBattle(p: BattleControls) {
   const txt = (zh: string, english: string) => en ? english : zh
   const { hero, battle: b, paused, auto } = p
   const run = b.expedition
+  const art = b.artState
+  const tactic = hero.guild?.tactic ?? 'manual'
+  const ix = en ? 1 : 0
   const area = b.kind === 'field' ? ZONE_BY_ID[b.placeId] : DUNGEON_BY_ID[b.placeId]
   const stages = [txt('前哨', 'Outpost'), txt('隘口', 'Pass'), txt('守關者', 'Guardian')]
   const charged = b.foes.find(f => f.charge && f.hp > 0)
@@ -45,7 +52,7 @@ export default function TrailBattle(p: BattleControls) {
   return <div className="ember-layout ember-combat">
     <div className="ember-main">
       <div className="ember-scene">
-        <BattleScene battle={b} tick={b.tick} paused={paused} />
+        <BattleScene battle={b} tick={b.tick} paused={paused} onTarget={controls ? p.onFocus : undefined} />
         <div className="ember-fighthead">
           <span><b>{t(area?.name ?? b.placeId)}</b> {run ? stages[run.stage - 1] + ' ' + run.stage + '/3'
             : b.kind === 'field' ? txt('野外', 'Field') : txt('地城 ', 'Room ') + b.room + '/' + b.rooms}</span>
@@ -55,7 +62,7 @@ export default function TrailBattle(p: BattleControls) {
           {paused ? txt('戰鬥已暫停', 'Battle paused') : b.guarding ? txt('已架盾，準備迎擊', 'Shield raised') : txt('重擊將至，按 G 格擋！', 'Heavy strike coming. Press G to guard!')}
         </div>}
         {b.over && <div className="ember-end" role="status">
-          <span>{txt('回合', 'Turn')} {b.tick}</span>
+          <Emblem name={b.result==='win' ? 'crest' : 'helmet'} size={50} />
           <h2>{b.result === 'win' ? txt(run ? '遠征成功' : '地城通關', 'Victory') : txt('隊伍倒下了', 'Defeat')}</h2>
           {report && <><MedalStars stars={report.stars} /><p>+{report.xp} XP · +{report.gold} {txt('金幣', 'gold')} {report.gear} {txt('件裝備', 'items')}</p></>}
           {!report && p.restart !== null && <p>{p.restart}{txt(' 秒後自動再戰', 's until the next fight')}</p>}
@@ -78,23 +85,39 @@ export default function TrailBattle(p: BattleControls) {
             <Gauge value={foe.hp} max={foe.hpMax} />
           </button>)}
         </div>
+        {art && <div className="signature" data-charge={art.charge}>
+          <button type="button" className="signature-trigger" data-signature={art.path} disabled={!ready || art.charge!==100}
+            title={CALLINGS[art.path].desc[ix]} aria-keyshortcuts="R" onClick={p.onSignature}>
+            <Emblem name={art.path} size={30} />
+            <strong>{CALLINGS[art.path].art[ix]}</strong><kbd>R</kbd>
+          </button>
+          <div className="signature-meter">
+            <div><span>{txt('奧義','Signature')} · {txt('精通','Rank')} {art.rank}</span><b>{art.charge} / 100</b></div>
+            <div role="progressbar" aria-label={txt('奧義能量','Charge')} aria-valuenow={art.charge} aria-valuemin={0} aria-valuemax={100}>
+              <span style={{width:art.charge+'%'}} />
+            </div>
+          </div>
+          <select aria-label={txt('自動戰術','Auto tactic')} value={tactic} onChange={e=>p.onTactic(e.target.value as Tactic)}>
+            {TACTICS.map(mode=><option value={mode} key={mode}>{ORDERS[mode][ix]}</option>)}
+          </select>
+        </div>}
         <div className="ember-orders" role="group" aria-label={t('戰鬥指令')}>
           <button type="button" disabled={!ready} onClick={() => p.onOrder(null)} aria-keyshortcuts="0 Space">{t('普攻')}<kbd>0</kbd></button>
           {b.hero.skills.map((id, i) => {
             const skill = SKILL_BY_ID[id]
             if (!skill) return null
-            const cd = b.hero.cds[id] ?? 0, cost = manaCost(id, hero)
+            const cd = b.hero.cds[id] ?? 0, cost = manaCost(id, hero, b.build?.skills)
             return <button type="button" key={id} title={t(skill.desc)} disabled={!ready || cd > 0 || b.hero.mp < cost}
               onClick={() => p.onOrder(id)} aria-keyshortcuts={i < 9 ? String(i + 1) : undefined}>
-              {t(skill.name)}{cd > 0 ? <small>CD {cd}</small> : cost > 0 ? <small>{cost} MP</small> : null}{i < 9 && <kbd>{i + 1}</kbd>}
+              <Illustration sprite={skillArt(id)} className="skill-thumb" />{t(skill.name)}{cd > 0 ? <small>CD {cd}</small> : cost > 0 ? <small>{cost} MP</small> : null}{i < 9 && <kbd>{i + 1}</kbd>}
             </button>
           })}
           <button type="button" data-guard disabled={paused || !!b.guarding} className={charged ? 'guard-now' : ''} onClick={p.onGuard} aria-keyshortcuts="G">
-            {b.guarding ? t('格擋中') : t('格擋')}<kbd>G</kbd>
+            <Emblem name="faith" size={20} />{b.guarding ? t('格擋中') : t('格擋')}<kbd>G</kbd>
           </button>
           {(['hp', 'mp'] as const).map(key => <button type="button" key={key} aria-keyshortcuts={key === 'hp' ? 'H' : 'M'}
             disabled={paused || hero.potions[key] <= 0 || b.hero[key] >= (key === 'hp' ? b.hero.hpMax : b.hero.mpMax)}
-            onClick={() => p.onDrink(key)}>{key === 'hp' ? txt('補血', 'Heal') : txt('補魔', 'Mana')} ×{hero.potions[key]} <kbd>{key === 'hp' ? 'H' : 'M'}</kbd></button>)}
+            onClick={() => p.onDrink(key)}><Emblem name={key} size={19} />{key === 'hp' ? txt('補血', 'Heal') : txt('補魔', 'Mana')} ×{hero.potions[key]} <kbd>{key === 'hp' ? 'H' : 'M'}</kbd></button>)}
         </div>
         <small>{paused ? txt('按「繼續」恢復戰鬥。', 'Resume to continue.') : auto
           ? txt('自動中，點技能可指定下一回合的動作。', 'Auto is on. Choose a skill to direct the next turn.')
@@ -108,7 +131,7 @@ export default function TrailBattle(p: BattleControls) {
         <div>{CAMP_CHOICES[run.stage - 1].map(choice => {
           const copy = CHOICE_TEXT[choice]
           return <button type="button" key={choice} data-choice={choice} onClick={() => p.onChoice(choice)}>
-            <img alt="" src={'/office/rpg/icons/icon-' + copy[0] + '.png'} />
+            <Emblem name={choice === 'spring' ? 'hp' : choice === 'feast' ? 'fire' : choice === 'ward' ? 'faith' : choice === 'edge' ? 'melee' : 'quest'} size={38} />
             <strong>{copy[en ? 2 : 1]}</strong><span>{copy[en ? 4 : 3]}</span>
           </button>
         })}</div>
@@ -132,7 +155,7 @@ export default function TrailBattle(p: BattleControls) {
         <span>{side.filter(c => c.hp > 0).length} / {side.length}</span></div>
       <div className="ember-health">
         {side.map(unit => <div key={unit.uid}>
-          <div><strong>{t(unit.name)}</strong>
+          <div><strong><Illustration className="party-avatar" sprite={unit.side === 'hero' ? playerArt(b.heroLook,art?.path ?? b.heroWeapon ?? 'melee') : unitArt(unit.art)} />{t(unit.name)}</strong>
             <span>{unit.hp}/{unit.hpMax} HP {unit.mpMax > 0 && ' · ' + unit.mp + ' MP'}</span></div>
           <Gauge value={unit.hp} max={unit.hpMax} />
           {unit.mpMax > 0 && <Gauge value={unit.mp} max={unit.mpMax} mana />}

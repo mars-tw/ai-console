@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import PixelOffice from '@/components/PixelOffice'
+import { useEffect, useRef, useState } from 'react'
+import { useWorkEvidence } from '@/lib/useWorkEvidence'
+import { isPreview } from '@/lib/preview'
+import OfficeStudio from './OfficeStudio'
+import type { OfficeList } from '@/lib/officeList'
+import type { Destination } from '@/lib/connectivity'
 import { SKINS } from '@/pixel/sprites'
 import { t, useLang } from '@/i18n'
-import { useReadable } from '@/theme'
-import { isLive, look, stateOf } from '@/lib/dispatchState'
-import type { ConversationSummary, DispatchRecord, HubProject, ToolStatus } from '@/types/data'
+import type { ConversationSummary, HubProject, ToolStatus } from '@/types/data'
 import type { DevSpaceConversationPreparation } from '@/lib/devspace'
 import { chatContext, nextChatModel, pickChatAnswer, retryChatHistory } from '@/lib/chatResponse'
 
@@ -86,6 +88,15 @@ interface Props {
   onDispatch: (c: ConversationSummary) => void
   onPrepareConversation: (request: DevSpaceConversationPreparation) => void
   busyId: string
+  onOpen: (target: Exclude<Destination, 'remote'>) => void
+  onInspect: (id: string) => void
+  draft: string
+  setDraft: (value: string) => void
+  list?: OfficeList
+  setList: (list: OfficeList) => void
+  hidden: boolean
+  setHidden: (value: boolean) => void
+  existingBrief: boolean
 }
 
 interface OfficeSkillTarget {
@@ -120,9 +131,8 @@ function isAbortError(error: unknown): boolean {
     || (error instanceof Error && error.name === 'AbortError')
 }
 
-export default function Office({ tools, projects, conversations, onDispatch, onPrepareConversation, busyId }: Props) {
-  const lang = useLang()
-  const tone = useReadable()   // 語言一換就重繪
+export default function Office({ tools, projects, conversations, onDispatch, onPrepareConversation, busyId, ...navigation }: Props) {
+  useLang()
   const [chatWith, setChatWith] = useState<string | null>(null)
   // 對話存起來。原本只是元件 state —— 關掉對話框或切到別的分頁就全沒了，
   // 而使用者常常在這裡打一長串指示。切分頁回來看到空白，會以為送丟了。
@@ -149,20 +159,20 @@ export default function Office({ tools, projects, conversations, onDispatch, onP
   const [localModels, setLocalModels] = useState<string[]>([])
   useEffect(() => {
     const controller = new AbortController()
+    if (isPreview()) return
     fetch('/api/models', { signal: controller.signal })
       .then((r) => r.ok ? r.json() : null)
       .then((d) => { if (d?.ok && Array.isArray(d.models)) setLocalModels(d.models) })
       .catch(() => {})
     return () => controller.abort()
   }, [])
-  // 中控只準備 ChatGPT 對話，不再挑 CLI 工具或送出背景工單。
-  const [cmdInput, setCmdInput] = useState('')
-  const [cmdLog, setCmdLog] = useState<string[]>([])
   const [skillStatus, setSkillStatus] = useState<OfficeSkillsResponse | null>(null)
   const [showSkills, setShowSkills] = useState(false)
   const [skillBusy, setSkillBusy] = useState(false)
   const [skillError, setSkillError] = useState('')
-  const [dispatches, setDispatches] = useState<DispatchRecord[]>([])
+  const { snapshot, fresh, refresh } = useWorkEvidence()
+  const dispatches = fresh && snapshot ? [...(snapshot.dispatches ?? []), ...snapshot.runtimeSessions] : []
+  const observedTools = fresh && snapshot ? snapshot.tools : {}
   const [audit, setAudit] = useState<AuditReport | null>(null)
   const [auditBusy, setAuditBusy] = useState(false)
   const [auditError, setAuditError] = useState('')
@@ -171,14 +181,6 @@ export default function Office({ tools, projects, conversations, onDispatch, onP
     chatAbort.current?.abort()
   }, [])
 
-  // 只有還沒結束的才算「現在正在發生」。整份歷史攤在這裡的話，
-  // 辦公室永遠看起來很忙，實際上可能一件都沒在跑。
-  const liveDispatches = dispatches.filter(isLive)
-
-  const refreshDispatches = () => {
-    fetch('/api/dispatches').then((r) => r.ok ? r.json() : null)
-      .then((d) => d?.ok && setDispatches(d.dispatches)).catch(() => {})
-  }
   const loadSkillStatus = async () => {
     if (skillBusy) return
     setSkillBusy(true)
@@ -220,16 +222,6 @@ export default function Office({ tools, projects, conversations, onDispatch, onP
       setAuditBusy(false)
     }
   }
-
-  useEffect(() => {
-    refreshDispatches()
-    const timer = setInterval(refreshDispatches, 15000)
-    return () => clearInterval(timer)
-  }, [])
-
-  const queue = useMemo(() => projects.filter((p) => p.status !== 'done'), [projects])
-  const findConvFor = (pid: string) =>
-    conversations.find((c) => c.project === pid && c.resume && !c.subagent && !c.dup)
 
   // ── 角色對話 ──
   // 「換個模型再問一次」要挑的模型：目前這個的下一個。
@@ -332,96 +324,16 @@ export default function Office({ tools, projects, conversations, onDispatch, onP
 
   const cancelChat = () => chatAbort.current?.abort()
 
-  // ── 中控只準備統一 ChatGPT 對話 ──
-  const sendCommand = () => {
-    const text = cmdInput.trim()
-    if (!text) return
-    setCmdLog((lines) => [...lines, `> ${text}`, t('已帶到 DevSpace 分頁；尚未貼上或送出。')])
-    onPrepareConversation({ task: text, title: t('辦公室中控工作'), source: 'office' })
-  }
-
-  const legend: [string, string, string][] = [
-    ['#34d399', t('工作中'), t('坐在位子上瘋狂打電腦，偶爾找同事辯論')],
-    ['#fbbf24', t('偷懶中'), t('上廁所、看書、泡咖啡、種花、走來走去')],
-    ['#818cf8', t('休息中'), t('額度用畢躺沙發，對話框寫明恢復時間')],
-    ['#f59e0b', t('派工中'), t('站到白板前執行任務（tool calling）')],
-    ['#71717a', t('沒紀錄'), t('找不到這個工具的使用紀錄，先擺在門邊；半透明不是壞掉')],
-  ]
-
+  const snapshotProjects = fresh ? snapshot?.projects : null
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-app">
-      {/* ── 像素辦公室 ── */}
-      <PixelOffice tools={tools} dispatches={dispatches} onPick={setChatWith} />
-
-      {/* 狀態圖例 */}
-      <div className="flex flex-none flex-wrap items-center gap-x-4 gap-y-1 border-t border-line bg-app px-4 py-2 text-xs text-mute">
-        {legend.map(([col, label, hint]) => (
-          <span key={label} className="flex items-center gap-1.5" title={hint}>
-            <span className="inline-block h-2 w-2 rounded-full" style={{ background: tone(col) }} />
-            {label}
-          </span>
-        ))}
-        <span className="ml-auto text-mute3">{t('點角色開對話')}</span>
-      </div>
-
-      {/* ── 中控 + 任務排程 ── */}
-      <div className="flex flex-none flex-wrap gap-3 border-t border-line bg-panel px-4 py-3">
-        {/* 中控對話框 */}
-        <div className="min-w-72 flex-1 rounded border border-line2 bg-elev p-3">
-          <div className="mb-2 text-xs font-medium tracking-widest text-mute">{t('🎛️ 中控指揮台')}</div>
-          <p className="mb-2 text-xs text-mute2">{t('這裡只整理工作內容並切到 DevSpace 分頁；真正執行要在 ChatGPT「對話」加入 DevSpace 後貼上送出。')}</p>
-          <div
-            className="mb-2 max-h-36 overflow-y-auto rounded bg-app p-2 font-mono text-xs leading-5 text-ink3"
-            role="log"
-            aria-live="polite"
-            aria-relevant="additions"
-          >
-            {cmdLog.length === 0 && <span className="text-mute3">{t('寫下要完成的結果，例如「整理今天的工作進度」…')}</span>}
-            {cmdLog.map((l, i) => <div key={i} className="whitespace-pre-wrap break-all">{l}</div>)}
-          </div>
-          <div className="flex gap-2">
-            <input
-              className="min-w-0 flex-1 rounded border border-line3 bg-panel px-3 py-1.5 text-sm text-ink outline-none focus:border-line4"
-              placeholder={t('輸入工作內容，Enter 準備 ChatGPT 對話…')}
-              value={cmdInput}
-              onChange={(e) => setCmdInput(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') sendCommand() }}
-            />
-            <button
-              className="rounded bg-amber-700 px-4 py-1.5 text-sm font-medium text-white hover:bg-amber-600 disabled:opacity-60 dark:disabled:opacity-40"
-              disabled={!cmdInput.trim()}
-              onClick={sendCommand}
-            >
-              {t('準備 ChatGPT 對話')}
-            </button>
-          </div>
-          {/* 派工追蹤：只列還沒結束的。結束的留在主控台分頁看，
-              這裡是「現在辦公室裡在發生什麼」，不是歷史紀錄 */}
-          {liveDispatches.length > 0 && (
-            <div
-              className="mt-2 flex max-h-32 flex-col gap-1 overflow-y-auto"
-              aria-label={t('目前 {n} 件進行中派工', { n: liveDispatches.length })}
-            >
-              {liveDispatches.map((d) => {
-                const lk = look(stateOf(d))
-                return (
-                  <div key={d.id} className="flex items-center gap-2 rounded bg-app px-2 py-1 text-xs" title={d.result || ''}>
-                    <span className={`inline-block h-2 w-2 flex-none rounded-full ${lk.dot}`} />
-                    <span className="flex-none font-medium text-ink3">{d.tool}</span>
-                    <span className="min-w-0 flex-1 truncate text-mute2">{d.task}</span>
-                    <span className={`flex-none ${lk.tone}`} aria-label={`${d.tool} ${lk.label}`}>{lk.label}</span>
-                  </div>
-                )
-              })}
-            </div>
-          )}
-          {dispatches.length > 0 && liveDispatches.length === 0 && (
-            <div className="mt-2 text-[11px] text-mute3">
-              {dispatches.some(d => stateOf(d) === 'unknown')
-                ? (lang === 'en' ? 'No confirmed running dispatches; some statuses are unconfirmed.' : '目前沒有確認執行中的派工；部分狀態尚未確認')
-                : t('目前沒有進行中的派工（最近 {n} 件都結束了）', { n: dispatches.length })}
-            </div>
-          )}
+    <>
+      <OfficeStudio {...navigation}
+        tools={observedTools} fresh={fresh} checked={snapshot?.checkedAt} records={dispatches}
+        refresh={refresh} onPrepare={onPrepareConversation} busyId={busyId}
+        projects={snapshotProjects ?? projects}
+        hasProjects={!!snapshotProjects || projects.length > 0} fromIndex={!snapshotProjects}
+        hasHistory={!!snapshot?.taskDataAvailable} conversations={conversations}
+        onDispatch={onDispatch} onChat={isPreview() || navigation.hidden ? undefined : setChatWith}>
           {/* 稽核列 */}
           <div className="mt-2 flex items-center gap-2 border-t border-line2 pt-2 text-xs">
             <button
@@ -452,40 +364,6 @@ export default function Office({ tools, projects, conversations, onDispatch, onP
               </span>
             )}
           </div>
-        </div>
-        <div className="min-w-72 flex-1 rounded border border-line2 bg-elev p-3">
-          <div className="mb-2 text-xs font-medium tracking-widest text-mute">{t('📋 任務排程區')}</div>
-          {queue.length === 0 && <div className="text-xs text-mute2">{t('目前沒有進行中的工作 🎉')}</div>}
-          <div className="sr-only" role="status" aria-live="polite">
-            {t('任務排程區有 {n} 件待處理工作', { n: queue.length })}
-          </div>
-          <div
-            className="flex max-h-44 flex-col gap-1.5 overflow-y-auto"
-            aria-label={t('任務排程區有 {n} 件待處理工作', { n: queue.length })}
-          >
-            {queue.map((p) => {
-              const conv = findConvFor(p.project_id)
-              return (
-                <div key={p.project_id} className="flex items-center gap-2 rounded border border-line2 bg-panel px-2.5 py-1.5 text-xs">
-                  <span className="font-medium text-ink">{p.title}</span>
-                  {p.needs_handoff && <span className="rounded bg-amber-100 dark:bg-amber-400/20 px-1 py-0.5 text-amber-700 dark:text-amber-300">{t('待接力')}</span>}
-                  <span className="min-w-0 flex-1 truncate text-mute" title={p.next_step}>{p.next_step || t('（無下一步）')}</span>
-                  {conv && (
-                    <button
-                      className="flex-none rounded border border-line3 px-2 py-1 text-ink2 hover:bg-elev2 disabled:opacity-60 dark:disabled:opacity-40"
-                      disabled={busyId === conv.id}
-                      onClick={() => onDispatch(conv)}
-                    >
-                      {busyId === conv.id ? '…' : t('▶ ChatGPT 對話續作')}
-                    </button>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        </div>
-      </div>
-
       {/* 技能狀態只在使用者明確要求後讀取。這裡不讀帳號、登入或 auth 檔。 */}
       <div className="flex-none border-t border-line bg-panel px-4 py-3">
         <button
@@ -531,9 +409,10 @@ export default function Office({ tools, projects, conversations, onDispatch, onP
           </div>
         )}
       </div>
+      </OfficeStudio>
 
       {/* ── 角色對話框（浮動） ── */}
-      {chatWith && (
+      {!navigation.hidden && chatWith && (
         <div
           className="fixed bottom-4 right-4 z-50 flex h-96 w-80 flex-col rounded-lg border border-line2 bg-panel shadow-2xl"
           role="dialog"
@@ -640,6 +519,6 @@ export default function Office({ tools, projects, conversations, onDispatch, onP
           </div>
         </div>
       )}
-    </div>
+    </>
   )
 }

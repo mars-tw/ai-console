@@ -1,5 +1,7 @@
 # 快速安裝與快速啟動
 
+> **2.0.0 原始碼預覽版** 請參考[預覽操作說明](releases/v2.0.0.md)。以下 Windows 安裝包屬於 v1.10.1，沒有 2.0.0 的新增功能。
+
 適用 Windows 64 位元／AI Console v1.10.1。DevSpace 使用 Chrome ChatGPT「對話」中的 MCP 連線；OpenCode 從工作臺的獨立分頁開啟。
 
 ## 第一次使用

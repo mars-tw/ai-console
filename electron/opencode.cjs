@@ -14,7 +14,7 @@ const {
   BRIDGE_PROGRESS_MAX_AGE_MS,
 } = require('./devspace-mcp-bridge.cjs')
 
-const CHANNELS = ['opencode:status', 'opencode:open', 'opencode:reconnect', 'opencode:stop']
+const CHANNELS = ['opencode:discover', 'opencode:heartbeat', 'opencode:status', 'opencode:open', 'opencode:reconnect', 'opencode:stop']
 const MODELS = ['gpt-5.6-sol', 'gpt-6-astra']
 const ERRORS = {
   forbidden: '只能從本機工作臺操作 OpenCode。',
@@ -280,6 +280,23 @@ function createManager(options) {
     return value
   }
 
+  function inspectInstallation() {
+    const tools = getTools()
+    return { installed: !!tools.nativeBin, bridgeReady: !!(tools.bridge && tools.node && tools.devspaceRoot) }
+  }
+
+  // Only the main process can associate a fresh heartbeat with the owned child.
+  // No CLI, service request, path, PID or session id crosses this IPC boundary.
+  function heartbeat() {
+    if (!owned || owned.child.exitCode !== null || owned.child.killed) return 'stopped'
+    if (owned.bridgeLost || owned.serviceInterrupted) return 'failed'
+    const progress = getProgress(owned.bridgeSession)
+    if (!progress || !Number.isFinite(progress.updatedAt)) return 'unconfirmed'
+    const elapsed = now() - progress.updatedAt
+    if (elapsed < 0 || elapsed > progressMaxAge || progress.fresh === false) return 'unconfirmed'
+    return connectionStatus(true, progress).mcp
+  }
+
   async function status() {
     const tools = getTools()
     let roots = [], configError = ''
@@ -457,7 +474,7 @@ function createManager(options) {
   }
 
   return {
-    status,
+    status, inspectInstallation, heartbeat,
     open(input) {
       if (opening) return Promise.reject(failure('starting'))
       opening = start(input?.cwd, input?.model).finally(() => { opening = null })
@@ -480,6 +497,8 @@ function wireOpenCode(options) {
   for (const channel of CHANNELS) options.ipcMain.handle(channel, async (event, input) => {
     if (!trustedSender(event, options.mainWindow, options.appUrl)) return safeError(failure('forbidden'))
     try {
+      if (channel === 'opencode:discover') return manager.inspectInstallation()
+      if (channel === 'opencode:heartbeat') return { mcp: manager.heartbeat() }
       const status = channel === 'opencode:open' ? await manager.open(input)
         : channel === 'opencode:reconnect' ? await manager.reconnect(input)
           : channel === 'opencode:stop' ? await manager.stop() : await manager.status()

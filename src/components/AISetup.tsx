@@ -1,8 +1,10 @@
 /* eslint-disable react-refresh/only-export-components -- setup contracts are independently tested */
+import ConnectionProfiles from './ConnectionProfiles'
+import { isPreview } from '@/lib/preview'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { t } from '@/i18n'
-import { askBlockMessage, askPreflight, localModels } from './AskAI'
-import type { AskBlockReason, LocalSetupInfo } from './AskAI'
+import { askBlockMessage, askPreflight, localModels } from '@/lib/askSession'
+import type { AskBlockReason, LocalSetupInfo } from '@/lib/askSession'
 
 export interface AIConnection {
   id: string
@@ -20,8 +22,8 @@ export interface AIConnection {
 export interface AISetupData {
   ok: boolean
   tools: {
-    id: string; label: string; installed: boolean; authStatus: string
-    capabilities: { chat: boolean; dispatch: boolean }; installUrl: string; setupHint: string
+    id: string; label: string; installed: boolean | null; authStatus: string
+    capabilities: { chat: boolean; dispatch: boolean; index?: boolean }; installUrl: string; setupHint: string
   }[]
   /**
    * /api/setup 的 local 區塊。models／available 是既有欄位（既有匯入不受影響），
@@ -74,10 +76,10 @@ export function connectionDraftError(draft: ConnectionDraft, source: 'local' | '
 
 export async function setupRequest<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await fetch(path, body === undefined
-    ? { cache: 'no-store', signal }
-    : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal })
+    ? { cache: 'no-store', signal, redirect: 'error', mode: 'same-origin' }
+    : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal, redirect: 'error', mode: 'same-origin' })
   const data = await response.json()
-  if (!response.ok || !data?.ok) throw new Error([data?.error || `HTTP ${response.status}`, data?.nextAction].filter(Boolean).map(message => t(message)).join(' '))
+  if (!response.ok || data?.ok !== true) throw new Error([data?.error || `HTTP ${response.status}`, data?.nextAction].filter(Boolean).map(message => t(message)).join(' '))
   return data as T
 }
 
@@ -227,6 +229,7 @@ export async function probeRequest(body: ConnectionDraft, signal?: AbortSignal):
   try {
     response = await fetch('/api/ai-connections/probe', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal,
+      mode: 'same-origin', redirect: 'error',
     })
   } catch (failure) {
     if (failure instanceof Error && failure.name === 'AbortError') throw failure
@@ -354,26 +357,18 @@ export function localLoadedText(local: LocalSetupInfo | null): string {
   return typeof model === 'string' && model.trim() ? `目前已載入：${model}。` : '目前沒有回報已載入的模型（已下載 ≠ 已載入 ≠ 已就緒）。'
 }
 
-export function SetupWelcome({ onStart }: { onStart: () => void }) {
-  return (
-    <section aria-labelledby="setup-welcome-title" className="rounded-xl border border-sky-300 bg-sky-50 p-5 dark:border-sky-900 dark:bg-sky-950/30">
-      <h2 id="setup-welcome-title" className="text-lg font-semibold text-ink">{t('第一次使用？先接入你的 AI')}</h2>
-      <p className="mt-2 text-sm leading-6 text-ink2">{t('照著三個步驟完成設定，就能開始問問題。原本的 AI 工具也能加入派工與對話同步。')}</p>
-      <ol className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm text-ink2">
-        <li>{t('1. 選擇 AI 來源')}</li><li>{t('2. 檢查連線與模型')}</li><li>{t('3. 試問一個問題')}</li>
-      </ol>
-      <button type="button" className="mt-4 rounded-lg bg-ink px-4 py-2 text-sm font-medium text-invink hover:bg-ink2" onClick={onStart}>{t('接入 AI／開始使用')}</button>
-    </section>
-  )
-}
-
-export default function AISetup({ onStartChat }: { onStartChat: (connection?: AIConnection, localModel?: string) => void }) {
+export default function AISetup({ onStartChat, initialPath = DEFAULT_SETUP_PATH }: {
+  onStartChat: (connection?: AIConnection, localModel?: string) => void
+  initialPath?: SetupPath
+}) {
   const [data, setData] = useState<AISetupData | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [path, setPath] = useState<SetupPath>(DEFAULT_SETUP_PATH)
+  const preview = isPreview()
+  const entry = preview && initialPath === 'local' ? 'cloud' : initialPath
+  const [path, setPath] = useState<SetupPath>(entry)
   const [preset, setPreset] = useState('')
-  const [draft, setDraft] = useState<ConnectionDraft>(blankDraft('local'))
+  const [draft, setDraft] = useState<ConnectionDraft>(() => blankDraft(entry === 'cloud' ? 'cloud' : 'local'))
   const [probeResult, setProbeResult] = useState<ProbeOutcome | null>(null)
   /** 使用者在地端卡片上選的模型。空字串代表還沒選，按鈕就不能按。 */
   const [localModel, setLocalModel] = useState('')
@@ -493,6 +488,8 @@ export default function AISetup({ onStartChat }: { onStartChat: (connection?: AI
     if (invalid) { setError(t(invalid)); return }
     void run('probe', async (signal, accept) => {
       setProbeResult(null)
+      if (draft.id) setData(current => current ? { ...current, connections: setupList<AIConnection>(current.connections).map(item =>
+        item.id === draft.id ? { ...item, status: 'saved', verifiedModel: '' } : item) } : current)
       const outcome = await probeRequest(connectionPayload(draft), signal)
       if (!accept()) return
       if (outcome.kind === 'error') { setError(outcome.message); return }
@@ -530,9 +527,9 @@ export default function AISetup({ onStartChat }: { onStartChat: (connection?: AI
   const test = (connection: AIConnection) => void run(`test:${connection.id}`, async (signal, accept) => {
     setTestResult(null)
     setData(current => current ? { ...current, connections: setupList<AIConnection>(current.connections).map(item => item.id === connection.id ? { ...item, status: 'saved', verifiedModel: '' } : item) } : current)
-    const result = await setupRequest<{ content?: unknown; status?: string }>('/api/ai-connections/test', { id: connection.id, model: connection.model }, signal)
+    const result = await setupRequest<{ content?: unknown; status?: string; model?: string }>('/api/ai-connections/test', { id: connection.id, model: connection.model }, signal)
     if (!accept()) return
-    if (!replyVerified(result.content)) throw new Error(t('這次沒有收到回答，請檢查模型或金鑰。'))
+    if (result.status !== 'reply_verified' || result.model !== connection.model || !replyVerified(result.content)) throw new Error(t('這次沒有收到回答，請檢查模型或金鑰。'))
     setTestResult({ id: connection.id, content: String(result.content) })
     setData(current => current ? { ...current, connections: setupList<AIConnection>(current.connections).map(item => item.id === connection.id ? { ...item, status: 'reply_verified', verifiedModel: connection.model } : item) } : current)
   })
@@ -542,7 +539,7 @@ export default function AISetup({ onStartChat }: { onStartChat: (connection?: AI
   const availableLocalModels = localModels(localInfo)
   const localReason = localReasonText(localInfo)
   const tools = setupList<SetupTool>(data?.tools)
-  const requirements = setupList<SetupRequirement>(data?.requirements)
+  const requirements = setupList<SetupRequirement>(data?.requirements).filter(item => !preview || item.id !== 'lmstudio')
   const connections = setupList<AIConnection>(data?.connections)
   const dataWarning = metadataWarning(data)
   const startPlan = localStartPlan({ local: localInfo, loading, error, model: localModel })
@@ -636,7 +633,7 @@ export default function AISetup({ onStartChat }: { onStartChat: (connection?: AI
         <fieldset className="rounded-xl border border-line bg-panel p-4">
           <legend className="px-1 text-sm font-medium">{t('你想怎麼開始？')}</legend>
           <div className="mt-2 grid gap-2 sm:grid-cols-3">
-            {SETUP_PATHS.map(item => <label key={item.id} className={`block cursor-pointer rounded-lg border p-3 text-sm ${path === item.id ? 'border-line3 bg-elev' : 'border-line2'}`}>
+            {SETUP_PATHS.filter(item => !preview || item.id !== 'local').map(item => <label key={item.id} className={`block cursor-pointer rounded-lg border p-3 text-sm ${path === item.id ? 'border-line3 bg-elev' : 'border-line2'}`}>
               <span className="flex items-center gap-2 font-medium">
                 <input type="radio" name="ai-setup-path" value={item.id} checked={path === item.id} onChange={() => switchPath(item.id)} />
                 {t(item.label)}
@@ -685,6 +682,18 @@ export default function AISetup({ onStartChat }: { onStartChat: (connection?: AI
           </details>
         </section>}
 
+        {path === 'cloud' && <ConnectionProfiles connections={connections} disabled={loading || !!busy || !data || !!data.connectionError}
+          onImport={(profile, done) => void run('profile', async (signal, accept) => {
+            const result = await setupRequest<{ connections: AIConnection[] }>('/api/ai-connections/import', profile, signal)
+            if (!accept()) return
+            if (!Array.isArray(result.connections) || result.connections.length !== profile.connections.length) {
+              throw new Error(t('匯入結果尚未確認，請先重新檢查。'))
+            }
+            setData(current => current ? { ...current, connections: [...current.connections, ...result.connections] } : current)
+            done()
+            setNotice(t('已新增 {n} 個連線。請檢查網址，再補上金鑰並測試回覆。', { n: result.connections.length }))
+          })} />}
+
         {path === 'cloud' && <section aria-labelledby="setup-cloud-title" className="rounded-xl border border-line bg-panel p-5">
           <h2 id="setup-cloud-title" className="text-lg font-semibold">{t('雲端 AI 帳號')}</h2>
           <p className="mt-1 text-sm leading-6 text-mute2">{t('選一家服務商，我們只幫你填名稱與服務網址；金鑰要自己到官方後台建立。')}</p>
@@ -708,17 +717,17 @@ export default function AISetup({ onStartChat }: { onStartChat: (connection?: AI
 
         {path === 'installed' && <section aria-labelledby="setup-tools-title" className="rounded-xl border border-line bg-panel p-5">
           <h2 id="setup-tools-title" className="text-lg font-semibold">{t('我已安裝 AI 工具')}</h2>
-          <p className="mt-1 text-sm text-mute2">{t('偵測到安裝不代表已登入或能派工。請先在原工具完成登入，回來後再試用。')}</p>
+          <p className="mt-1 text-sm text-mute2">{t('只檢查安裝狀態。登入與權限請到原工具確認。')}</p>
           {!tools.length && <p className="mt-3 text-sm text-mute2">{t('目前沒有可顯示的工具資料，請按「重新檢查安裝狀態」。')}</p>}
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
             {tools.map(tool => <article key={tool.id} className="rounded-xl border border-line bg-panel p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-medium">{tool.label}</h3><span className="text-xs text-mute2">{tool.installed ? t('已安裝；登入狀態未知') : t('尚未安裝')}</span></div>
+              <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-medium">{tool.label}</h3><span className="text-xs text-mute2">{tool.installed === true ? t('已安裝；登入狀態未知') : tool.installed === false ? t('尚未安裝') : t('無法確認')}</span></div>
               <p className="mt-2 text-sm leading-6 text-mute2">{t(tool.setupHint)}</p>
-              <p className="mt-2 text-xs text-mute2">{tool.capabilities?.dispatch ? t('可用於派工；請先在原工具登入') : t('可同步本機已有的對話')}</p>
+              {tool.capabilities?.index && <p className="mt-2 text-xs text-mute2">{t('可同步這個工具已儲存的對話。')}</p>}
               {officialLink(tool.installUrl) && <a className="mt-3 inline-block text-sm text-sky-700 underline dark:text-sky-300" href={officialLink(tool.installUrl)} target="_blank" rel="noreferrer">{tool.installed ? t('查看官方設定說明') : t('前往官方下載／安裝說明')}</a>}
             </article>)}
           </div>
-          {requirements.length > 0 && <details className="mt-4 rounded-xl border border-line p-4"><summary className="cursor-pointer font-medium">{t('派工需要的輔助工具')}</summary><ul className="mt-3 space-y-3">{requirements.map(item => <li key={item.id} className="text-sm"><strong>{t(item.label)}</strong> · {item.ready ? t('已找到') : t('尚未找到')}<p className="mt-1 text-mute2">{t(item.hint)}</p>{item.url && officialLink(item.url) && <a href={officialLink(item.url)} target="_blank" rel="noreferrer" className="mt-1 inline-block underline">{t('查看官方設定說明')}</a>}</li>)}</ul></details>}
+          {requirements.length > 0 && <details className="mt-4 rounded-xl border border-line p-4"><summary className="cursor-pointer font-medium">{t('工具與執行環境')}</summary><ul className="mt-3 space-y-3">{requirements.map(item => <li key={item.id} className="text-sm"><strong>{t(item.label)}</strong> · {item.ready ? t('已找到') : t('尚未找到')}<p className="mt-1 text-mute2">{t(item.hint)}</p>{item.url && officialLink(item.url) && <a href={officialLink(item.url)} target="_blank" rel="noreferrer" className="mt-1 inline-block underline">{t('查看官方設定說明')}</a>}</li>)}</ul></details>}
         </section>}
 
         {(connections.length > 0 || data?.connectionError) && <section aria-labelledby="saved-ai-title">

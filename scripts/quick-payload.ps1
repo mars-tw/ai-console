@@ -14,6 +14,12 @@ function Get-QuickPayloadRequiredFiles {
     if ([version]$Version -ge [version]'1.6.0') {
         $required += @('resources/app/electron/opencode.cjs', 'resources/app/electron/devspace-mcp-bridge.cjs')
     }
+    if ([version]$Version -ge [version]'2.0.0') {
+        $required += @('resources/app/dist/asset-manifest.json', 'resources/app/dist/static-files.json',
+            'resources/app/server/connectors/registry.py', 'resources/app/server/connectors/base.py',
+            'resources/app/server/asset_graph.py', 'resources/app/tools/index_snapshot.py',
+            'resources/app/electron/preview.cjs', 'resources/app/electron/startup.cjs')
+    }
     return $required
 }
 

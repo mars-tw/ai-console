@@ -6,7 +6,7 @@ import {
   buildDevSpaceConversationPrompt, clearDevSpaceInstructions, copyThenOpenDevSpace,
   createDevSpaceDraft, devSpaceDispatchBody, devSpaceModelLabel, devSpaceWorkbenchState,
   prepareDevSpaceConversationDraft, readDevSpaceModel, resolveDevSpaceDirectory,
-  updateDevSpaceDraft,
+  updateDevSpaceDraft, devSpaceDraftView, checkDevSpaceWorkspace,
 } from './devspace'
 
 const status = () => parseDevSpaceStatus({
@@ -92,6 +92,19 @@ describe('DevSpace readiness boundaries', () => {
     expect(withinDevSpaceRoots('/work/project', ['/work'])).toBe(true)
     expect(withinDevSpaceRoots('/work/project', ['/'])).toBe(true)
     expect(withinDevSpaceRoots('  C:\\work\\project ', roots)).toBe(true)
+    expect(withinDevSpaceRoots('C:\\work\\project\\a\nmessage', roots)).toBe(false)
+    expect(withinDevSpaceRoots('C:\\work\\project\\src', ['C:'])).toBe(false)
+    expect(withinDevSpaceRoots('\\\\files\\team\\project', ['\\\\FILES\\team'])).toBe(true)
+    expect(withinDevSpaceRoots('\\\\files\\team\\project', ['/'])).toBe(false)
+    expect(withinDevSpaceRoots('C:\\work\\project\\src', ['C:\\'])).toBe(true)
+    expect(withinDevSpaceRoots('/other\\work', ['/other'])).toBe(false)
+  })
+
+  it('removes malformed roots and duplicate choices before rendering', () => {
+    const data = parseDevSpaceStatus({
+      ...status(), allowedRoots: [null, 5, '', 'relative', '/work/../secret', '/work', ' /work ', 'C:\\work'],
+    })
+    expect(data.allowedRoots).toEqual(['/work', 'C:\\work'])
   })
 
   it('does not interpret unknown task status as completed', () => {
@@ -104,6 +117,65 @@ describe('DevSpace readiness boundaries', () => {
 })
 
 describe('DevSpace conversation workbench behavior', () => {
+  it('requires a deliberate selection even with a single root and never guesses on refresh', () => {
+    const draft = { ...createDevSpaceDraft(), instructions: 'Review the project' }
+    for (const allowedRoots of [['/A'], ['/A', '/B'], ['/B', '/A']]) {
+      const data = { ...status(), allowedRoots }
+      for (const workspace of [null, '', '  ']) {
+        const view = devSpaceDraftView({ ...draft, workspace }, data, '')
+        expect(view.cwd).toBe(workspace ?? '')
+        expect(view.prompt).toBe('')
+        expect(view.readiness).toMatchObject({ canCopy: false, reason: 'no-project' })
+      }
+    }
+    expect(devSpaceDraftView(draft, { ...status(), allowedRoots: [] }, '').readiness.reason).toBe('no-roots')
+  })
+
+  it('keeps the chosen folder and instructions after a change of scope and withholds the copy preview', () => {
+    const draft = { ...createDevSpaceDraft(), instructions: 'Review the project', workspace: '/B/sub' }
+    const allowed = { ...status(), allowedRoots: ['/A', '/B'] }
+    const ready = devSpaceDraftView(draft, allowed, '')
+    expect(ready.readiness.canCopy).toBe(true)
+    expect(ready.prompt).toContain('專案資料夾：/B/sub')
+    expect(ready.prompt).not.toContain('/A')
+    const revoked = { ...allowed, allowedRoots: ['/A'] }
+    for (const [data, error] of [[revoked, ''], [allowed, 'lost'], [null, '']] as const) {
+      const stale = devSpaceDraftView(draft, data, error)
+      expect(stale.cwd).toBe('/B/sub')
+      expect(stale.prompt).toBe('')
+      expect(stale.readiness.canCopy).toBe(false)
+    }
+    const repaired = updateDevSpaceDraft(draft, { workspace: '/A' })
+    expect(devSpaceDraftView(repaired, allowed, '').prompt).toContain('專案資料夾：/A')
+    expect(repaired.instructions).toBe(draft.instructions)
+  })
+
+  it('checks only the chosen path and refuses failed, aborted or malformed checks', async () => {
+    const controller = new AbortController()
+    const fetcher = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true }) })
+      .mockResolvedValueOnce({ ok: false, json: async () => ({ ok: false, error: 'scope changed' }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({}) })
+    vi.stubGlobal('fetch', fetcher)
+    await expect(checkDevSpaceWorkspace(' /B/sub ', controller.signal)).resolves.toBeUndefined()
+    expect(fetcher).toHaveBeenCalledWith('/api/devspace/check-workspace', expect.objectContaining({
+      method: 'POST', body: '{"cwd":"/B/sub"}', signal: controller.signal,
+    }))
+    await expect(checkDevSpaceWorkspace('/B/sub', controller.signal)).rejects.toThrow('scope changed')
+    await expect(checkDevSpaceWorkspace('/B/sub', controller.signal)).rejects.toThrow()
+    await expect(checkDevSpaceWorkspace('', controller.signal)).rejects.toThrow()
+    controller.abort()
+    await expect(checkDevSpaceWorkspace('/B/sub', controller.signal)).rejects.toThrow()
+    expect(fetcher).toHaveBeenCalledTimes(3)
+  })
+
+  it('ignores a successful reply received after leaving the project even if fetch ignores abort', async () => {
+    const controller = new AbortController()
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) }))
+    const pending = checkDevSpaceWorkspace('/A', controller.signal)
+    controller.abort()
+    await expect(pending).rejects.toThrow()
+  })
+
   it('keeps a Home-owned draft across a tab round trip and clears only the instructions', () => {
     const entered = updateDevSpaceDraft(createDevSpaceDraft('gpt-5.6-sol'), {
       workspace: 'C:\\使用者\\行銷 專案',

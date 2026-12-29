@@ -37,6 +37,10 @@ export interface ConversationSummary {
   resume: string
   hasMessages: boolean
   sourceKind?: 'discovered'
+  sourceId?: string
+  fileFingerprint?: string | null
+  detailKey?: string
+  retained?: boolean
   readOnly?: boolean
   /** 來源工具自己標記的封存 */
   archived?: boolean
@@ -67,7 +71,15 @@ export interface ConversationSummary {
   dupCount?: number
 }
 
+export interface SourceReport {
+  sourceId: string; label: string; state: 'ready' | 'partial' | 'optional'
+  lastSuccessAt: string | null; observedAt: string
+  partialReason: string | null; reasons: string[]
+  readFiles: number; reusedFiles: number; retained: number
+}
+
 export interface IndexData {
+  sourceReports?: SourceReport[]
   generated_at: string
   projects: HubProject[]
   tools: Record<string, ToolStatus>
@@ -91,6 +103,7 @@ export interface IndexData {
 }
 
 export interface ConversationScanReport {
+  retried?: string[]
   complete: boolean
   reasons: string[]
   deep: boolean
@@ -142,7 +155,11 @@ export interface DispatchRecord {
   runtimePhase?: 'running' | 'idle' | 'ended' | 'not_observed' | 'unverified'
   runtimeStatus?: string
   origin?: 'registry' | 'runtime_session'
-  taskOutcome?: 'unknown' | 'failed' | 'stopped' | 'blocked'
+  source?: 'registry' | 'runtime_session'
+  observedAt?: string
+  receiptId?: string | null
+  outcome?: 'unknown' | 'failed' | 'stopped' | 'blocked' | 'cancelled' | 'ok' | 'no_changes' | 'error' | null
+  taskOutcome?: 'unknown' | 'failed' | 'stopped' | 'blocked' | 'cancelled'
   providerOutcome?: string
   evidence?: { process: string; reason: string; terminal: string | null; terminalReason: string; producerUpdatedAt?: string | number | null; producerAgeSeconds?: number | null; activityFresh?: boolean }
 }

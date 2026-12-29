@@ -27,6 +27,19 @@ class FakeHandler(api.Handler):
 
 
 class DevSpaceAPITest(unittest.TestCase):
+    def test_desktop_summary_and_workspace_check_call_only_the_expected_method(self):
+        for path, method, post in (('/api/devspace/summary', 'summary', False),
+                                   ('/api/devspace/check-workspace', 'check_workspace', True)):
+            with self.subTest(path=path):
+                manager = mock.Mock()
+                getattr(manager, method).return_value = {'ok': True}
+                handler = FakeHandler(path, {'cwd': 'synthetic'})
+                with mock.patch.object(api, '_devspace_console', return_value=manager):
+                    handler.do_POST() if post else handler.do_GET()
+                self.assertEqual(handler.response, (200, {'ok': True}))
+                self.assertEqual(manager.method_calls, [mock.call.check_workspace(handler.payload)
+                                                       if post else mock.call.summary()])
+
     def test_status_is_passive(self):
         handler = FakeHandler('/api/devspace/status')
         manager = mock.Mock()
@@ -63,10 +76,14 @@ class DevSpaceAPITest(unittest.TestCase):
     def test_missing_or_foreign_origin_and_rebinding_host_are_refused(self):
         for headers in ({'Origin': ''}, {'Origin': 'https://example.com'},
                         {'Host': 'attacker.example:5177'},
+                        {'Origin': 'http://127.0.0.1:3000'}, {'Host': 'localhost:5177'},
+                        {'Origin': '', 'Referer': 'http://127.0.0.1:3000/?view=setup'},
                         {'Origin': '', 'Referer': 'http://localhost:5177.attacker.example/'},
                         {'Origin': '', 'Referer': 'http://localhost:5177@attacker.example/'},
                         {'Origin': '', 'Referer': 'http://localhost:51770/'}):
-            for path, method in (('/api/devspace/status', 'do_GET'), ('/api/devspace/run', 'do_POST')):
+            for path, method in (('/api/devspace/status', 'do_GET'), ('/api/devspace/run', 'do_POST'),
+                                 ('/api/devspace/summary', 'do_GET'), ('/api/connectivity', 'do_GET'),
+                                 ('/api/devspace/check-workspace', 'do_POST')):
                 with self.subTest(headers=headers, path=path):
                     handler = FakeHandler(path, **headers)
                     with mock.patch.object(api, '_devspace_console') as manager:

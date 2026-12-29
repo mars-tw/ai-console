@@ -49,6 +49,8 @@ export type DevSpaceWorkbenchReason =
   | 'unreadable'
   | 'uninstalled'
   | 'missing-configuration'
+  | 'no-roots'
+  | 'no-project'
   | 'invalid-project'
   | 'empty-instructions'
   | 'mcp-stopped'
@@ -245,7 +247,9 @@ export function parseDevSpaceStatus(value: unknown): DevSpaceStatus {
     version: typeof data.version === 'string' ? data.version : null,
     configured: data.configured,
     configPath: typeof data.configPath === 'string' ? data.configPath : '',
-    allowedRoots: data.allowedRoots.filter((root): root is string => typeof root === 'string' && !!root.trim()),
+    allowedRoots: [...new Set(data.allowedRoots
+      .filter((root): root is string => typeof root === 'string' && withinDevSpaceRoots(root, [root]))
+      .map(root => root.trim()))],
     endpoint: typeof data.endpoint === 'string' ? data.endpoint : null,
     service: { running: service.running, managed: service.managed, ...(typeof service.pid === 'number' ? { pid: service.pid } : {}) },
     daemon: { running: daemon.running, state: typeof daemon.state === 'string' ? daemon.state : 'unavailable', activeTurns: typeof daemon.activeTurns === 'number' ? daemon.activeTurns : 0 },
@@ -285,18 +289,21 @@ export function parseDevSpaceTasks(value: unknown): DevSpaceTask[] {
 
 /** Convenience only. The server resolves symlinks and enforces the actual allowed roots. */
 export function withinDevSpaceRoots(cwd: string, roots: string[]): boolean {
-  if (!/^(?:[a-z]:[\\/]|\/|\\\\)/i.test(cwd.trim())) return false
   const normalize = (path: string) => {
     const trimmed = path.trim()
-    const windows = /^[a-z]:[\\/]/i.test(trimmed) || trimmed.startsWith('\\\\')
+    if (!trimmed || trimmed.length > 4096 || /[\r\n\0]/.test(path)) return ''
+    const windows = /^[a-z]:[\\/]/i.test(trimmed) || /^\\\\[^\\/]+[\\/][^\\/]+/.test(trimmed)
+    if (!windows && (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\'))) return ''
     const result = trimmed === '/' ? '/' : trimmed.replace(/\\/g, '/').replace(/\/+$/, '')
+    if (result.split('/').some(part => part === '..' || part === '.')) return ''
     return windows ? result.toLowerCase() : result
   }
   const candidate = normalize(cwd)
-  if (!candidate || candidate.split('/').some(part => part === '..' || part === '.')) return false
+  if (!candidate) return false
   return roots.some(root => {
     const allowed = normalize(root)
-    return !!allowed && (candidate === allowed || candidate.startsWith(allowed === '/' ? '/' : `${allowed}/`))
+    if (allowed === '/') return candidate.startsWith('/') && !candidate.startsWith('//')
+    return !!allowed && (candidate === allowed || candidate.startsWith(`${allowed}/`))
   })
 }
 
@@ -324,11 +331,33 @@ export function devSpaceWorkbenchState(
   else if (!status) reason = 'loading'
   else if (!status.installed) reason = 'uninstalled'
   else if (!status.configured) reason = 'missing-configuration'
+  else if (!status.allowedRoots.length) reason = 'no-roots'
+  else if (!cwd.trim()) reason = 'no-project'
   else if (!projectValid) reason = 'invalid-project'
   else if (!hasInstructions) reason = 'empty-instructions'
   else reason = running ? 'mcp-running' : 'mcp-stopped'
 
   return { reason, canCopy, canStartMcp, executionReady: canCopy && running }
+}
+
+/** Use one explicit path for the input, the readiness decision and the copy preview.
+ * Never substitute the first allowed folder for an empty or outdated draft. */
+export function devSpaceDraftView(
+  draft: DevSpaceDraft, status: DevSpaceStatus | null, statusError: string, translate?: DevSpaceTranslate,
+) {
+  const cwd = draft.workspace ?? ''
+  const readiness = devSpaceWorkbenchState(status, statusError, cwd, draft.instructions)
+  const prompt = readiness.canCopy ? buildDevSpaceConversationPrompt(draft, translate) : ''
+  return { cwd, readiness, prompt }
+}
+
+/** Only a user-initiated copy performs this check. Send no instructions or model preference.
+ * The desktop service resolves the current allowed roots, symlinks and effective Git root. */
+export async function checkDevSpaceWorkspace(cwd: string, signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted()
+  if (!withinDevSpaceRoots(cwd, [cwd])) throw new Error('請選擇 DevSpace 允許範圍內的專案。')
+  await devSpaceRequest('check-workspace', { cwd: cwd.trim() }, signal)
+  signal.throwIfAborted()
 }
 
 export function devSpaceRunProblem(status: DevSpaceStatus | null, cwd: string, target: string, prompt: string, model: string = DEFAULT_DEVSPACE_MODEL): string {

@@ -15,6 +15,7 @@ import {
   toolEvidenceText,
   copySkillPrompt,
   SkillUseGuide,
+  SkillConfirmation,
 } from '@/components/SkillCenter'
 import SkillCenter from '@/components/SkillCenter'
 
@@ -42,6 +43,18 @@ describe('Office 隱私邊界', () => {
 })
 
 describe('技能匯入安全流程', () => {
+  it('確認頁顯示來源、實際目的地、內容指紋和被排除的同名版本', () => {
+    const html = renderToStaticMarkup(createElement(SkillConfirmation, {
+      source: 'starter.zip', digest: 'e'.repeat(64), selected: ['codex'],
+      targets: [
+        { id: 'codex', label: 'Codex', status: 'available', location: '.codex/skills/review' },
+        { id: 'claude', label: 'Claude', status: 'conflict', location: '.claude/skills/review' },
+        { id: 'grok', label: 'Grok', status: 'installed' },
+      ],
+    }))
+    for (const expected of ['starter.zip', '.codex/skills/review', 'e'.repeat(64), 'Claude', 'Grok', '已排除', '保留原檔']) expect(html).toContain(expected)
+    expect(html).not.toContain('.claude/skills/review')
+  })
   it('預設入門來源且 ZIP 仍可使用，沒有預選安裝目標', () => {
     const html = renderToStaticMarkup(createElement(SkillCenter))
     expect(html).toMatch(/name="skill-source"[^>]*checked=""[^>]*value="starter"/)
