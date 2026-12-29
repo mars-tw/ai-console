@@ -54,11 +54,35 @@ class TestBoundAddress(unittest.TestCase):
                 self.assertEqual(listener.socket.getsockname(), listener.server_address)
 
     def test_second_desktop_listener_cannot_take_over(self):
-        self.assertFalse(api.SingleInstanceServer.allow_reuse_address)
+        self.assertEqual(api.SingleInstanceServer.allow_reuse_address, sys.platform == "darwin")
+        self.assertFalse(api.SingleInstanceServer.allow_reuse_port)
         with api.SingleInstanceServer(('127.0.0.1', 0), api.Handler) as first:
             with self.assertRaises(OSError):
                 with api.SingleInstanceServer(first.server_address, api.Handler):
                     self.fail('A second desktop server claimed the same address')
+
+
+    def test_desktop_reopens_after_server_closes_a_real_connection(self):
+        with api.SingleInstanceServer(('127.0.0.1', 0), api.Handler) as first:
+            address = first.server_address
+            first.socket.settimeout(3)
+            with socket.create_connection(address, timeout=3) as client:
+                peer, _ = first.socket.accept()
+                with peer:
+                    peer.settimeout(3)
+                    peer.sendall(b'X')
+                    peer.shutdown(socket.SHUT_WR)
+                    self.assertEqual(client.recv(1), b'X')
+                    self.assertEqual(client.recv(1), b'')
+                    client.shutdown(socket.SHUT_WR)
+                    self.assertEqual(peer.recv(1), b'')
+        # Windows uses its own exclusive binding policy. Only Darwin enables
+        # immediate reuse of an address that still has closing connections.
+        if sys.platform == 'darwin':
+            with api.SingleInstanceServer(address, api.Handler) as reopened:
+                self.assertEqual(reopened.server_address, address)
+                with self.assertRaises(OSError):
+                    api.SingleInstanceServer(address, api.Handler)
 
 
 class TestRemoteStartPersistence(unittest.TestCase):

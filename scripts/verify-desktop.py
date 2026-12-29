@@ -58,6 +58,13 @@ def desktop():
             hidden = dict(startupinfo=opts, creationflags=subprocess.CREATE_NO_WINDOW)
         run = dict(cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL, **hidden)
+        # Check the actual listener in a fresh process and an isolated home.
+        # Minimal packaged verification kits may omit the source test suite.
+        listener_tests = CANDIDATE and (ROOT / 'server/tests/test_remote.py').is_file()
+        if listener_tests:
+            subprocess.run([sys.executable, '-B', '-X', 'utf8', '-m', 'unittest', 'discover',
+                            '-s', 'server/tests', '-p', 'test_remote.py', '-k', 'TestBoundAddress'],
+                           check=True, timeout=45, **run)
         # On macOS exercise the same first launch as a user. Keep the desktop
         # and the backend it spawns in their own process group for cleanup.
         # On Windows and Linux retain the independent test-owned server.
@@ -100,7 +107,7 @@ def desktop():
                     'os': platform.mac_ver()[0] or platform.release(), 'version': APP['version'],
                     'python': platform.python_version(), 'node': subprocess.check_output(
                         [shutil.which('node'), '--version'], text=True).strip(), 'runtimeReady': True,
-                    'coldStart': cold, 'desktopVerified': True, 'elapsedSeconds': round(time.monotonic() - started, 2),
+                    'coldStart': cold, 'listenerTests': listener_tests, 'desktopVerified': True, 'elapsedSeconds': round(time.monotonic() - started, 2),
                     'pickerMode': 'simulated-dialog-real-ipc', **receipt}
         finally:
             if cold and desktop_process:

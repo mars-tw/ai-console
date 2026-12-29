@@ -30,7 +30,14 @@ app.on('browser-window-created', (_, win) => {
   win.webContents.once('did-finish-load', async () => {
     try {
       phase('preview-url')
-      if (win.webContents.getURL() !== 'http://127.0.0.1:5187/?view=connections') throw new Error('Unexpected preview URL')
+      if (win.webContents.getURL() !== 'http://127.0.0.1:5187/?view=connections') {
+        const log = path.join(home, 'ai-console-preview.log')
+        const info = fs.existsSync(log) ? fs.readFileSync(log,'utf8') : ''
+        if (info.includes('PORT_BIND_FAILED')) phase('backend-bind')
+        else if (info.includes('HEALTH_UNVERIFIED')) phase('backend-health')
+        else if (win.webContents.getURL().startsWith('data:')) phase('backend-error-page')
+        throw new Error('Unexpected preview URL')
+      }
       phase('renderer-check')
       const result = await win.webContents.executeJavaScript('(' + (async function () {
         for (let attempt = 0; attempt < 100 && !document.querySelector('.cc-board-head span')?.textContent.includes(':'); attempt++) {

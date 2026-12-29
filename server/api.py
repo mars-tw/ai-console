@@ -6813,13 +6813,14 @@ class BoundAddressHTTPServer(ThreadingHTTPServer):
 
 
 class SingleInstanceServer(BoundAddressHTTPServer):
-    """關掉位址重用。
+    """A single exact loopback listener, including on immediate desktop restarts.
 
-    Windows 的 SO_REUSEADDR 語意跟 Unix 不一樣：兩個行程可以同時綁同一個埠，
-    請求會被隨機分給其中一個，畫面行為就會忽好忽壞、非常難查。
-    這裡明確關掉，重複啟動時就會乾脆地報錯，而不是安靜地製造鬼故事。
+    Darwin can retain closed HTTP connections in TIME_WAIT after the preview
+    exits. Rebinding that address is different from sharing a live listener.
+    Do not apply the Unix flag to Windows or enable port sharing anywhere.
     """
-    allow_reuse_address = False
+    allow_reuse_address = sys.platform == "darwin"
+    allow_reuse_port = False
 
 
 def _existing_server_status() -> str:
