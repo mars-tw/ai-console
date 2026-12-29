@@ -59,7 +59,10 @@ def desktop():
                    stderr=subprocess.DEVNULL, **hidden)
         child = subprocess.Popen([sys.executable, '-B', '-X', 'utf8', str(ROOT / 'server/api.py')], **run)
         try:
-            deadline = time.monotonic() + 30
+            # macOS runners can need more than 30s on a cold Python start.
+            # Keep the application's own identity checks and timeouts intact.
+            started = time.monotonic()
+            deadline = started + 90
             while time.monotonic() < deadline and child.poll() is None:
                 try:
                     with client.open(f'http://127.0.0.1:{PORT}/api/health', timeout=2) as r:
@@ -73,6 +76,7 @@ def desktop():
                 raise RuntimeError('Isolated local server did not start')
             if child.poll() is not None:
                 raise RuntimeError('Isolated server exited early')
+            server_ready = round(time.monotonic() - started, 2)
             command = [str(exe), str(ROOT / 'scripts/adventure-probe.cjs'),
                        '--disable-background-networking', '--disable-gpu', '--no-first-run']
             if CANDIDATE:
@@ -89,7 +93,8 @@ def desktop():
                     'os': platform.mac_ver()[0] or platform.release(), 'version': APP['version'],
                     'python': platform.python_version(), 'node': subprocess.check_output(
                         [shutil.which('node'), '--version'], text=True).strip(), 'runtimeReady': True,
-                    'desktopVerified': True, 'pickerMode': 'simulated-dialog-real-ipc', **receipt}
+                    'serverReadySeconds': server_ready, 'desktopVerified': True,
+                    'pickerMode': 'simulated-dialog-real-ipc', **receipt}
         finally:
             if child.poll() is None:
                 child.terminate()
