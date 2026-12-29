@@ -18,7 +18,21 @@
 > OpenCode is an explicit separate entry, not an automatic fallback. The work mind map, pixel office and the
 > single-player RPG Ember Trails remain available. The UI is available in Traditional Chinese and English.
 
+## 2.0 辦公室與星火遠征搶先看
+
+下方是 **[2.0.0 原始碼預覽版](https://github.com/mars-tw/ai-console/tree/preview/2.0-office-rpg)** 的實際畫面，使用示範資料。點座位可看工具狀態，點白板可安排待辦，休息區通往《星火遠征》。[建置與操作說明](https://github.com/mars-tw/ai-console/blob/preview/2.0-office-rpg/docs/releases/v2.0.0.md)
+
+[![七個工具席位、待辦白板和會議桌](docs/screenshot-office.png)](docs/screenshot-office.png)
+
+| 遠征誌的八個地標 | 守關者戰鬥與職業奧義 |
+| --- | --- |
+| [![世界地圖](docs/world-map.png)](docs/world-map.png) | [![守關者戰鬥](docs/screenshot-battle.png)](docs/screenshot-battle.png) |
+
+[看完整圖庫，共 20 張](docs/screenshots.md) · [連線中心](docs/screenshot-home.png) · [工作心智圖](docs/screenshot-mindmap.png) · [專案看板](docs/office-projects.png) · [裝備欄](docs/adventure-gear.png) · [手機版](docs/screenshot-mobile.png)
+
 ## 下載與開始
+
+**正式下載仍為 v1.10.1**，保留原有的像素辦公室與遠征玩法。上方的插畫工作臺、轉職、世界地圖和奧義都在 2.0 預覽分支。
 
 **[下載快速安裝包 v1.10.1](https://github.com/mars-tw/ai-console/releases/download/v1.10.1/ai-console-quick-start-v1.10.1.zip)**：解壓縮後雙擊 `快速安裝.cmd`，依提示完成準備；以後雙擊桌面「DevSpace 控制台」或 `快速啟動.cmd`。詳見 [快速開始說明](docs/quick-start.md)。
 
@@ -65,25 +79,7 @@ Windows 發行包已包含控制台需要的 Python，不必另裝，也不會�
 
 **在 ChatGPT 對話續作**：從任何已索引對話可準備新的續作草稿，最多帶入最近 6 則、每則 300 字的必要背景。這不是恢復原 CLI session，也不會執行舊 `resume`；唯讀匯入仍維持唯讀，只作為有限背景。
 
-以下畫面使用示範資料，不含私人對話或帳號；實際可用的 AI 取決於你完成的安裝與設定。`screenshot-mobile.png`、`screenshot-console.png` 與 `screenshot-continue.png` 是舊版歷史介面，只用來說明曾有的版面；v1.7.0 已不再從這些畫面建立、重派或接續 CLI 工單。
-
-![接入 AI：安裝檢查與新手指引（示範資料）](docs/screenshot-setup.png)
-
-<img src="docs/screenshot-mobile.png" width="390" alt="歷史介面：舊版手機遙控曾提供派工；v1.7.0 僅準備 ChatGPT 對話並查看舊紀錄">
-
-![新手首頁：四個白話入口](docs/screenshot-home.png)
-
-![四個 AI 的對話同步結果](docs/screenshot-sync.png)
-
-![技能狀態與三步驟安全匯入](docs/screenshot-skills.png)
-
-![像素辦公室](docs/screenshot-office.png)
-
-![星火遠征守關者蓄力與格擋提示](docs/screenshot-battle.png)
-
-![歷史介面：舊版派工主控台；v1.7.0 改為 ChatGPT 對話準備與舊紀錄](docs/screenshot-console.png)
-
-![歷史介面：舊版新工單與終端選項；v1.7.0 改為 ChatGPT 對話續作](docs/screenshot-continue.png)
+[查看 2.0 預覽版完整圖庫](docs/screenshots.md) · [查看 v1.10.1 當時的畫面](https://github.com/mars-tw/ai-console/blob/v1.10.1/README.md)
 
 ## 功能
 
