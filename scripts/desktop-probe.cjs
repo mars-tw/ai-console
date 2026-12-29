@@ -5,13 +5,20 @@ const fs = require('node:fs')
 const path = require('node:path')
 const home = process.env.AI_CONSOLE_CHECK_HOME
 if (!home || !path.isAbsolute(home) || !/^ai-console-platform-[\w-]+$/.test(path.basename(home))
-    || process.env.AI_CONSOLE_PREVIEW !== '1' || fs.readdirSync(home).length > 3) {
+    || process.env.AI_CONSOLE_PREVIEW !== '1' || home !== process.env.HOME
+    || home !== process.env.USERPROFILE || !fs.existsSync(path.join(home, 'profile'))
+    || fs.existsSync(path.join(home,'proof.json'))) {
   throw new Error('An isolated test home is required')
 }
+const phase = name => fs.writeFileSync(path.join(home,'phase.txt'), name)
+phase('profile')
 app.setPath('appData', home)
+app.setPath('userData', path.join(home,'profile'))
 app.disableHardwareAcceleration()
 app.on('browser-window-created', (_, win) => {
+  phase('window')
   win.hide()
+  win.webContents.setBackgroundThrottling(false)
   win.on('show', () => win.hide())
   let pickerCalls = 0
   const available = typeof dialog.showOpenDialog === 'function'
@@ -20,9 +27,11 @@ app.on('browser-window-created', (_, win) => {
     pickerCalls++
     return { canceled: false, filePaths: ['fixture-selection'] }
   }
-  win.webContents.on('did-finish-load', async () => {
+  win.webContents.once('did-finish-load', async () => {
     try {
+      phase('preview-url')
       if (win.webContents.getURL() !== 'http://127.0.0.1:5187/?view=connections') throw new Error('Unexpected preview URL')
+      phase('renderer-check')
       const result = await win.webContents.executeJavaScript('(' + (async function () {
         for (let attempt = 0; attempt < 100 && !document.querySelector('.cc-board-head span')?.textContent.includes(':'); attempt++) {
           await new Promise(resolve => setTimeout(resolve, 100))
@@ -40,10 +49,13 @@ app.on('browser-window-created', (_, win) => {
         }
       }).toString() + ')()')
       result.folderPicker = result.folderPicker && available && pickerCalls === 1
+      result.initialPage = result.initialPage && !win.isVisible()
+      phase('report')
       fs.writeFileSync(path.join(home, 'proof.json'), JSON.stringify(result), { flag: 'wx' })
     } catch { process.exitCode = 1 }
     finally { app.quit() }
   })
 })
-setTimeout(() => app.quit(), 44000).unref()
+phase('startup')
+setTimeout(() => app.quit(), 56000).unref()
 require('../electron/main.cjs')

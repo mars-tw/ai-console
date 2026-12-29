@@ -34,24 +34,43 @@ function runVersion(executable, args) {
   return String(proc.stdout).replace(/^v(?=\d)/, '').match(/\b\d+\.\d+(?:\.\d+)?(?:\.windows\.\d+)?\b/)?.[0] ?? null
 }
 
+export function isolatedDesktopEnv(temp, python, parent = process.env) {
+  // Match the independent cold-start check. Do not forward developer settings,
+  // runner credentials, inherited app configuration or Electron overrides.
+  const allowed = new Set(['SYSTEMROOT','WINDIR','PATH','COMSPEC','PATHEXT','LANG','LC_ALL',
+    'DISPLAY','XAUTHORITY','DBUS_SESSION_BUS_ADDRESS','XDG_RUNTIME_DIR','SYSTEMDRIVE','USER','LOGNAME','HOMEDRIVE'])
+  const clean = Object.fromEntries(Object.entries(parent).filter(([key]) => allowed.has(key.toUpperCase())))
+  return { ...clean, AI_CONSOLE_PREVIEW: '1', AI_CONSOLE_PYTHON: python,
+    AI_CONSOLE_CHECK_HOME: temp, HOME: temp, USERPROFILE: temp, TMP: temp, TEMP: temp, TMPDIR: temp,
+    XDG_CONFIG_HOME: path.join(temp,'local'), XDG_CACHE_HOME: path.join(temp,'cache'),
+    APPDATA: path.join(temp,'roaming'), LOCALAPPDATA: path.join(temp,'local'),
+    PYTHONDONTWRITEBYTECODE:'1', DEVSPACE_CONFIG_DIR: path.join(temp,'devspace') }
+}
+
 function desktopCheck(platform, python) {
   const app = platform === 'win32' ? 'electron.exe'
     : platform === 'darwin' ? 'Electron.app/Contents/MacOS/Electron' : 'electron'
   const executable = path.join(root, 'node_modules/electron/dist', app)
-  if (!fs.existsSync(executable) || !fs.existsSync(path.join(root, 'dist/index.html')) || !python) return null
+  if (!fs.existsSync(executable) || !fs.existsSync(path.join(root, 'dist/index.html')) || !python) {
+    return { failure: 'missing-runtime-or-build' }
+  }
   const portProbe = spawnSync(process.execPath, ['-e',
     "const srv=require('node:net').createServer(); srv.on('error',()=>process.exit(1)); srv.listen(5187,'127.0.0.1',()=>srv.close())"],
     { shell: false, windowsHide: true, timeout: 5000, stdio: 'ignore' })
-  if (portProbe.status !== 0) return null
+  if (portProbe.status !== 0) return { failure: 'port-unavailable' }
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-console-platform-'))
   try {
-    const env = { ...process.env, AI_CONSOLE_PREVIEW: '1', AI_CONSOLE_PYTHON: python,
-      AI_CONSOLE_CHECK_HOME: temp, HOME: temp, USERPROFILE: temp, TMP: temp, TEMP: temp,
-      DEVSPACE_CONFIG_DIR: path.join(temp, '.devspace') }
-    delete env.ELECTRON_RUN_AS_NODE
-    const runner = spawnSync(executable, [path.join(root, 'scripts/desktop-probe.cjs'), '--connectivity'],
-      { cwd: root, env, shell: false, timeout: 52000, windowsHide: true, stdio: 'ignore' })
-    if (runner.status !== 0 || !fs.existsSync(path.join(temp, 'proof.json'))) return null
+    const env = isolatedDesktopEnv(temp, python)
+    for (const name of ['roaming','local','cache','devspace','profile']) fs.mkdirSync(path.join(temp,name))
+    const runner = spawnSync(executable, [path.join(root, 'scripts/desktop-probe.cjs'),
+      '--disable-background-networking','--disable-gpu','--no-first-run','--connectivity'],
+      { cwd: root, env, shell: false, timeout: 65000, windowsHide: true, stdio: 'ignore' })
+    if (runner.status !== 0 || !fs.existsSync(path.join(temp, 'proof.json'))) {
+      const phase = path.join(temp,'phase.txt')
+      const last = fs.existsSync(phase) ? fs.readFileSync(phase,'utf8') : 'electron'
+      const failure = /^[a-z-]{1,32}$/.test(last) ? last : 'unknown'
+      return { failure, exitCode: runner.status }
+    }
     const report = JSON.parse(fs.readFileSync(path.join(temp, 'proof.json'), 'utf8'))
     return { desktopIpc: report.desktopIpc === true, folderPicker: report.folderPicker === true,
       hiddenStartup: report.initialPage === true && report.inventory === true && report.disabledLocal === true }
@@ -77,8 +96,9 @@ export function checkPlatform({ platform = process.platform, arch = process.arch
     && Number(pythonVersion.split('.')[1]) >= 10 && gitVersion && nodeVersion && Number(nodeVersion.split('.')[0]) >= 20)
   return { schema: 1, platform, arch, native, supportedFamily: systems.has(platform), runtimeReady,
     python: pythonVersion, node: nodeVersion, git: gitVersion, cli,
+    ...(desktopReport?.failure ? { failure: desktopReport.failure, exitCode: desktopReport.exitCode } : {}),
     folderPicker: desktopReport?.folderPicker ?? null, desktopIpc: desktopReport?.desktopIpc ?? null,
-    hiddenStartup: desktopReport?.hiddenStartup ?? null, pickerMode: desktopReport ? 'simulated-dialog-real-ipc' : 'unverified',
+    hiddenStartup: desktopReport?.hiddenStartup ?? null, pickerMode: desktopReport?.folderPicker === true ? 'simulated-dialog-real-ipc' : 'unverified',
     desktopVerified: native && !!desktopReport?.folderPicker && !!desktopReport?.desktopIpc && !!desktopReport?.hiddenStartup,
     modelInference: false }
 }
